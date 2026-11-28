@@ -1466,7 +1466,10 @@ document.getElementById("toggleCasBtn").addEventListener("click", () => {
   toggleSheet("casPanel");
 });
 
+// כל עוד ההתראות נשלחות מהוואטסאפ של בעל המערכת, הן מושהות לשאר המפיצים (ראה CAS-ATM-Script: WA_SEND_TO_DISTRIBUTORS)
+const WA_ALERTS_FOR_ALL = false;
 document.getElementById("toggleAlertsBtn").addEventListener("click", () => {
+  document.getElementById("waPausedNote").classList.toggle("hidden", WA_ALERTS_FOR_ALL || dataUid === ADMIN_UID);
   toggleSheet("alertsPanel");
 });
 
