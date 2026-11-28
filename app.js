@@ -82,7 +82,10 @@ const ADJUSTMENTS = {
   jewishMode: { regular: 0, eve_holiday: 10, holiday: -30, yom_kippur: -75 },
   arabMode: { regular: 0, pre_eid: 20, eve_eid: 45, eid: -30, ramadan: 10 },
   // מסופים במגזר הערבי בחגים יהודיים: המשיכות עולות (נמדד +19% בערב חג, +32% בחג)
-  arabOnJewish: { regular: 0, eve_holiday: 30, holiday: 30, yom_kippur: 0 }
+  arabOnJewish: { regular: 0, eve_holiday: 30, holiday: 30, yom_kippur: 0 },
+  // מגזר משולב (יהודי + ערבי): בחירה נפרדת, שנבחרת לבד לפי תאריך הביקור. תוספת כמו במגזר שחוגג,
+  // והורדה בחצי - כי הלקוחות מהמגזר השני ממשיכים למשוך כרגיל באותו יום
+  mixedMode: { regular: 0, eve_holiday: 10, holiday: -15, yom_kippur: -38, pre_eid: 20, eve_eid: 45, eid: -15, ramadan: 10 }
 };
 
 let currentUser = null;
@@ -182,6 +185,7 @@ let activeRules = {
   monthPeriod: "regular",
   jewishMode: "regular",
   arabMode: "regular",
+  mixedMode: "regular",
   extraPct: "0"
 };
 
@@ -309,13 +313,7 @@ function getEffectiveTargetK(t) {
       : 0;
   // חג יהודי שנבחר משפיע גם על מסופים במגזר הערבי (שם המשיכות עולות)
   const crossPct = sector === "arab" ? Number(ADJUSTMENTS.arabOnJewish?.[activeRules.jewishMode] ?? 0) : 0;
-  // מגזר משולב (יהודי + ערבי): מקבל את המועדים של שני המגזרים. תוספת נכנסת במלואה,
-  // והורדה רק בחצי - כי חלק מהלקוחות של המסוף לא חוגגים באותו יום ולא כדאי שיחסר כסף.
-  const mixedPart = (p) => (p < 0 ? p / 2 : p);
-  const mixedFactor = sector === "mixed"
-    ? (1 + mixedPart(Number(ADJUSTMENTS.jewishMode?.[activeRules.jewishMode] ?? 0)) / 100)
-      * (1 + mixedPart(Number(ADJUSTMENTS.arabMode?.[activeRules.arabMode] ?? 0)) / 100)
-    : 1;
+  const mixedFactor = sector === "mixed" ? 1 + Number(ADJUSTMENTS.mixedMode?.[activeRules.mixedMode] ?? 0) / 100 : 1;
 
   const totalFactor = (1 + dayPct / 100) * (1 + periodPct / 100) * (1 + sectorPct / 100) * (1 + crossPct / 100) * mixedFactor;
   return Math.max(0, Math.round(baseK * totalFactor));
@@ -450,6 +448,19 @@ function visitDateFor(dayIdx) {
   return d;
 }
 
+// המועד בתאריך מסוים, לבחירה של המגזר המשולב (יהודי + ערבי)
+function mixedModeFor(iso) {
+  if (HOLIDAY_CALENDAR.yomKippur.includes(iso)) return "yom_kippur";
+  const j = HOLIDAY_CALENDAR.jewish[iso];
+  if (j === "eve_holiday" || j === "holiday") return j;
+  if (HOLIDAY_CALENDAR.arabEves.includes(iso)) return "eve_eid";
+  const fromEve = HOLIDAY_CALENDAR.arabEves.map((eve) => (Date.parse(iso) - Date.parse(eve)) / 864e5);
+  if (fromEve.some((d) => d >= 1 && d <= 4)) return "eid";
+  if (fromEve.some((d) => d >= -7 && d <= -1)) return "pre_eid";
+  if (HOLIDAY_CALENDAR.ramadan.some(([a, b]) => iso >= a && iso <= b)) return "ramadan";
+  return "regular";
+}
+
 function autoRulesFor(dayIdx) {
   const date = visitDateFor(dayIdx);
   const iso = date.toLocaleDateString("en-CA");
@@ -460,6 +471,7 @@ function autoRulesFor(dayIdx) {
     monthPeriod: dom >= 8 && dom <= 12 ? "salaries" : dom >= 26 && dom <= 29 ? "allowances" : "regular",
     jewishMode: "regular",
     arabMode: "regular",
+    mixedMode: mixedModeFor(iso),
     extraPct: "0"
   };
 }
@@ -485,6 +497,7 @@ function applyAutoRules() {
       monthPeriod: ov.monthPeriod || auto.monthPeriod,
       jewishMode: ov.jewishMode || auto.jewishMode,
       arabMode: ov.arabMode || auto.arabMode,
+      mixedMode: ov.mixedMode || auto.mixedMode,
       extraPct: String(ov.extraPct ?? auto.extraPct)
     };
   } else {
@@ -735,9 +748,11 @@ function updateStatsAndList(allTerminals) {
   const terminals = allTerminals;
   const listSource = allTerminals;
   const harediTotal = terminals.filter((t) => getTerminalSector(t) === "haredi").length;
-  const mixedTotal = terminals.filter((t) => getTerminalSector(t) === "mixed").length; // נספר בשני המגזרים
-  const jewishTotal = terminals.filter((t) => getTerminalSector(t) === "jewish").length + harediTotal + mixedTotal;
-  const arabTotal = terminals.filter((t) => getTerminalSector(t) === "arab").length + mixedTotal;
+  const mixedTotal = terminals.filter((t) => getTerminalSector(t) === "mixed").length;
+  const jewishTotal = terminals.filter((t) => getTerminalSector(t) === "jewish").length + harediTotal;
+  const arabTotal = terminals.filter((t) => getTerminalSector(t) === "arab").length;
+  document.getElementById("mixedCountLabel").textContent = `יהודי + ערבי (${mixedTotal}):`;
+  document.getElementById("mixedRuleRow").classList.toggle("hidden", !mixedTotal);
   document.getElementById("jewishCountLabel").textContent = harediTotal ? `מגזר יהודי + חרדי (${jewishTotal}):` : `מגזר יהודי (${jewishTotal}):`;
   document.getElementById("arabCountLabel").textContent = `מגזר ערבי (${arabTotal}):`;
 
