@@ -60,6 +60,10 @@ const AUTH_ERRORS_HE = {
   "auth/network-request-failed": "אין חיבור לאינטרנט. בדוק את החיבור ונסה שוב.",
   "auth/user-disabled": "החשבון הזה הושבת. פנה לתמיכה.",
   "auth/requires-recent-login": "מטעמי אבטחה יש להתחבר מחדש ולנסות שוב.",
+  "auth/operation-not-allowed": "ההתחברות עם Google עדיין לא הופעלה במערכת. פנה למנהל האתר.",
+  "auth/unauthorized-domain": "ההתחברות עם Google לא מאושרת מהכתובת הזו. פנה למנהל האתר.",
+  "auth/popup-blocked": "הדפדפן חסם את חלון Google. אשר חלונות קופצים ונסה שוב.",
+  "auth/account-exists-with-different-credential": "כבר קיים חשבון עם האימייל הזה. התחבר עם אימייל וסיסמה.",
   "permission-denied": "אין הרשאה לפעולה הזו.",
   "unavailable": "אין חיבור לשרת כרגע. נסה שוב בעוד רגע."
 };
@@ -89,6 +93,8 @@ let unsubscribeCas = null;
 let unsubscribeProfile = null;
 let selectedPlan = { id: "monthly", label: "חודשי (₪29 / חודש)" };
 let subscriptionValid = true;
+let registering = false; // בזמן הרשמה באימייל הפרופיל עוד לא נוצר - לא מציגים את שלב פתיחת החשבון
+let onbState = { needsProfile: false, routeExists: null, casExists: null, step: null }; // מדריך הכניסה הראשונה
 
 // מפתח ציבורי להצפנת סיסמת כספונט (RSA-OAEP SHA-256). המפתח הפרטי נמצא רק ב-GitHub Secret של הסנכרון.
 const CAS_PUBLIC_KEY_B64 = "MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEA0JPcLc3Y/GaNa1vh3gI4vi0hAUWaBe8SgLPWXcPDHghJ10PId5XaV6XNDPvwqb3r7BHmZOpS2hphfYNBmq3HE2od3SnUT92lnZTDHW0dFHQ7AOJQqt6bL9OCzvUDZiViQy3dsKPIFoZ5j8Jk4A28yQ6vPikNymqrS0BS6dtGYNNpWkVSK6jOfzHBx1d3cHzdeSAdwJkSNpCaVELReKxbyZxsYcNV2xHIosQPc2C4uNfKsjuaeftZaajByXCZcNpt4Jk1GElyuysq7kawU+wP2tQEpFmWAe6XL7zP2BV8ddPxccbaUt9slUcrujCpGSmmns3nHvISrq1tH7O8VLJr9m205Rtx6YsJ0RWmB6arWWfIn9cN/CK4vAjk9ywVNA7GZAT22wcbyJq1ATVw1t9JlrC9O8i6NjK1sFsQDxISOxV9KlVFD0aoGc7Ydo0k8aVEalSAGibrKz7y+PxkifIxAj7jP6L6O+1Si8nFY9klvj2IH/E1bvvui5Ra7dj1hhRXAgMBAAE=";
@@ -558,6 +564,11 @@ function showToast(msg) {
 let sheetReturnFocus = null;
 function closeSheets() {
   const wasOpen = document.querySelector(".sheet:not(.hidden)");
+  // סגירת המדריך הראשוני = לא להציג אותו שוב (חוץ משלב פתיחת החשבון, שבלעדיו אי אפשר לעבוד)
+  if (wasOpen && wasOpen.id === "onboardPanel" && onbState.step) {
+    if (onbState.step !== "terms") onbMarkDone();
+    onbState.step = null;
+  }
   document.querySelectorAll(".sheet").forEach((s) => s.classList.add("hidden"));
   if (wasOpen && sheetReturnFocus && document.contains(sheetReturnFocus)) sheetReturnFocus.focus();
   document.getElementById("sheetBackdrop").classList.add("hidden");
@@ -1035,6 +1046,8 @@ function bindUserListeners(uid) {
     const days = Array.isArray(data.days) && data.days.length ? data.days : [0, 2, 4];
     routeDays = days.map(Number).filter((d) => d >= 0 && d <= 6);
     applyPeriodPct(data.periodPct && typeof data.periodPct === "object" ? data.periodPct : null, "learned");
+    onbState.routeExists = snap.exists;
+    maybeStartOnboarding();
     planAuto = data.planAuto && typeof data.planAuto === "object" ? data.planAuto : null;
     routeLoaded = true;
     planAutoTried = false;
@@ -1060,6 +1073,8 @@ function bindUserListeners(uid) {
   }).catch(() => {});
 
   unsubscribeCas = userRef.collection("settings").doc("cas_sync").onSnapshot((snap) => {
+    onbState.casExists = snap.exists;
+    maybeStartOnboarding();
     const statusEl = document.getElementById("casSyncStatus");
     const pillEl = document.getElementById("lastSyncPill");
     if (!snap.exists) {
@@ -1267,6 +1282,138 @@ document.getElementById("forgotBtn").addEventListener("click", async () => {
   infoEl.textContent = "אם קיים חשבון עם האימייל הזה, נשלח אליו קישור לאיפוס סיסמה. בדוק גם בספאם.";
 });
 
+// ---------- התחברות עם Google ----------
+async function googleSignIn() {
+  const errEl = document.getElementById("authError");
+  errEl.textContent = "";
+  const provider = new firebase.auth.GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" }); // תמיד מאפשר לבחור חשבון Google
+  const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
+  try {
+    if (standalone) {
+      await auth.signInWithRedirect(provider); // באפליקציה המותקנת חלון קופץ לא תמיד עובד
+      return;
+    }
+    await auth.signInWithPopup(provider);
+  } catch (err) {
+    const code = err && err.code;
+    if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
+    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+      try { await auth.signInWithRedirect(provider); return; } catch (e) { errEl.textContent = errorHe(e, "ההתחברות עם Google נכשלה"); return; }
+    }
+    errEl.textContent = errorHe(err, "ההתחברות עם Google נכשלה");
+  }
+}
+document.getElementById("googleBtn").addEventListener("click", googleSignIn);
+auth.getRedirectResult().catch((err) => {
+  const el = document.getElementById("authError");
+  if (el) el.textContent = errorHe(err, "ההתחברות עם Google נכשלה");
+});
+
+// ---------- הכוונה בכניסה הראשונה ----------
+// מוצג רק למפיץ שעוד לא הגדיר ימי קו או כספונט, ורק עד שסיים או סגר את המדריך (נשמר במכשיר).
+// משתמש Google חדש עובר קודם שלב של אישור תנאים ופתיחת חשבון ניסיון.
+
+function onbDoneKey() { return `atm_onboard_done_${currentUser ? currentUser.uid : ""}`; }
+function onbIsDone() {
+  try { return localStorage.getItem(onbDoneKey()) === "1"; } catch (e) { return false; }
+}
+function onbMarkDone() {
+  try { localStorage.setItem(onbDoneKey(), "1"); } catch (e) { /* ignore */ }
+}
+function onbSteps() {
+  return [...(onbState.needsProfile ? ["terms"] : []), "route", "cas", "done"];
+}
+
+function showOnbStep(step) {
+  onbState.step = step;
+  const steps = onbSteps();
+  const idx = Math.max(0, steps.indexOf(step));
+  document.querySelectorAll("#onboardPanel [data-onb]").forEach((el) => {
+    el.classList.toggle("hidden", el.getAttribute("data-onb") !== step);
+  });
+  document.getElementById("onbDots").innerHTML = steps.map((s, i) => `<span class="onb-dot${i <= idx ? " on" : ""}"></span>`).join("");
+  document.getElementById("onbStepLabel").textContent = step === "done" ? "" : `שלב ${idx + 1} מתוך ${steps.length - 1}`;
+  if (step === "route") {
+    const sel = onbState.routeExists ? routeDays : [0, 2, 4];
+    document.getElementById("onbDays").innerHTML = DAYS.map((day, i) =>
+      `<label class="day-chip"><input type="checkbox" value="${i}" ${sel.includes(i) ? "checked" : ""} /> ${escapeHtml(day)}</label>`).join("");
+  }
+  if (step === "cas") document.getElementById("onbCasMsg").textContent = "";
+  const panel = document.getElementById("onboardPanel");
+  if (panel.classList.contains("hidden")) openSheet("onboardPanel");
+  panel.scrollTop = 0;
+}
+
+function maybeStartOnboarding() {
+  if (userRole !== "owner" || !currentUser || onbState.step) return;
+  if (onbState.needsProfile) { showOnbStep("terms"); return; }
+  if (onbIsDone() || onbState.routeExists === null || onbState.casExists === null) return;
+  if (onbState.routeExists && onbState.casExists) return; // כבר מוגדר - לא מציגים
+  showOnbStep(onbState.routeExists ? "cas" : "route");
+}
+
+function finishOnboarding() {
+  onbMarkDone();
+  onbState.step = null;
+  closeSheets();
+}
+
+document.getElementById("onbCreateBtn").addEventListener("click", async (e) => {
+  if (!document.getElementById("onbTermsCheckbox").checked) {
+    alert("יש לאשר את תנאי השימוש ומדיניות הפרטיות כדי להמשיך.");
+    return;
+  }
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  try {
+    const now = Date.now();
+    await db.collection("distributors").doc(currentUser.uid).set({
+      email: currentUser.email || "",
+      subscriptionStatus: "trial",
+      createdAt: now,
+      trialEndsAt: now + TRIAL_DAYS_DEFAULT * 24 * 60 * 60 * 1000,
+      termsAcceptedAt: now,
+      termsVersion: TERMS_VERSION,
+      ...referralField(currentUser.uid)
+    });
+    try { localStorage.removeItem("atm_ref"); } catch (err) { /* ignore */ }
+    onbState.needsProfile = false;
+    showOnbStep("route");
+    await startSession(currentUser); // טוען מחדש את החשבון החדש (המדריך נשאר פתוח)
+  } catch (err) {
+    alert(errorHe(err, "פתיחת החשבון נכשלה. נסה שוב."));
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+document.getElementById("onbRouteBtn").addEventListener("click", async () => {
+  const days = [...document.querySelectorAll("#onbDays input:checked")].map((el) => Number(el.value));
+  if (await saveRouteDays(days)) showOnbStep(onbState.casExists ? "done" : "cas");
+});
+
+document.getElementById("onbCasBtn").addEventListener("click", async (e) => {
+  const msg = document.getElementById("onbCasMsg");
+  const btn = e.currentTarget;
+  btn.disabled = true;
+  msg.textContent = "שומר...";
+  const pass = document.getElementById("onbCasPass");
+  const problem = await saveCasCredentials(document.getElementById("onbCasUser").value.trim(), pass.value);
+  btn.disabled = false;
+  if (problem) { msg.textContent = "⚠️ " + problem; return; }
+  pass.value = "";
+  msg.textContent = "";
+  showOnbStep("done");
+  requestLiveSync(true).catch(() => {});
+});
+document.getElementById("onbCasSkip").addEventListener("click", () => showOnbStep("done"));
+document.getElementById("onbFinishBtn").addEventListener("click", finishOnboarding);
+document.getElementById("onbReportsBtn").addEventListener("click", () => {
+  finishOnboarding();
+  setTimeout(() => document.getElementById("toggleReportsBtn").click(), 50);
+});
+
 function referralField(uid) {
   let ref = "";
   try { ref = localStorage.getItem("atm_ref") || ""; } catch (e) { /* ignore */ }
@@ -1282,6 +1429,7 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
     errEl.textContent = "יש לאשר את תנאי השימוש ומדיניות הפרטיות כדי להירשם.";
     return;
   }
+  registering = true;
   try {
     const cred = await auth.createUserWithEmailAndPassword(email, pass);
     cred.user.sendEmailVerification().catch(() => {});
@@ -1307,9 +1455,12 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
     });
     try { localStorage.removeItem("atm_ref"); } catch (e) { /* ignore */ }
     // הפרופיל נוצר אחרי ש-onAuthStateChanged כבר רץ - טוענים מחדש את התפקיד
+    registering = false;
     await startSession(cred.user);
   } catch (err) {
     errEl.textContent = errorHe(err, "שגיאה בהרשמה");
+  } finally {
+    registering = false;
   }
 });
 
@@ -1353,14 +1504,12 @@ document.getElementById("saveAlertsBtn").addEventListener("click", async () => {
   }
 });
 
-document.getElementById("saveRouteBtn").addEventListener("click", async () => {
-  if (!guardWrite()) return;
-  const days = [...document.querySelectorAll("#daysContainer input:checked")].map((el) => Number(el.value));
+async function saveRouteDays(days) {
+  if (!guardWrite()) return false;
   if (!days.length) {
     alert("יש לסמן לפחות יום קו אחד");
-    return;
+    return false;
   }
-  const msg = document.getElementById("routeSavedMsg");
   try {
     await db.collection("distributors").doc(dataUid).collection("settings").doc("route").set({
       days,
@@ -1368,27 +1517,30 @@ document.getElementById("saveRouteBtn").addEventListener("click", async () => {
     }, { merge: true });
   } catch (err) {
     alert("שמירת ימי הקו לחלוקה נכשלה: " + errorHe(err, err && err.message));
-    return;
+    return false;
   }
   routeDays = days;
+  onbState.routeExists = true;
+  renderDaysSelector(routeDays);
   renderRefillDayChips();
   applyAutoRules();
+  return true;
+}
+
+document.getElementById("saveRouteBtn").addEventListener("click", async () => {
+  const days = [...document.querySelectorAll("#daysContainer input:checked")].map((el) => Number(el.value));
+  if (!(await saveRouteDays(days))) return;
+  const msg = document.getElementById("routeSavedMsg");
   msg.textContent = "✓ נשמר";
   setTimeout(() => { msg.textContent = ""; }, 2500);
 });
 
-document.getElementById("saveAndSyncCasBtn").addEventListener("click", async () => {
-  if (!guardWrite()) return;
-  const username = document.getElementById("casUserInput").value.trim();
-  const passInput = document.getElementById("casPassInput");
-  const plainPass = passInput.value;
-  if (!username) {
-    alert("יש להזין שם משתמש של כספונט");
-    return;
-  }
+// שומר את פרטי כספונט; מחזיר הודעת שגיאה, או "" אם נשמר
+async function saveCasCredentials(username, plainPass) {
+  if (!guardWrite()) return "אין אפשרות לשמור כרגע.";
+  if (!username) return "יש להזין שם משתמש של כספונט";
   if (!currentUser.emailVerified && currentUser.uid !== ADMIN_UID) {
-    alert("לפני חיבור כספונט יש לאמת את כתובת האימייל שלך: לחץ על הקישור שנשלח אליך, ואז על \"כבר אימתתי\" בפס הכחול בראש המסך.");
-    return;
+    return "לפני חיבור כספונט יש לאמת את כתובת האימייל שלך: לחץ על הקישור שנשלח אליך, ואז על \"כבר אימתתי\" בפס הכחול בראש המסך.";
   }
   const payload = {
     username,
@@ -1401,14 +1553,26 @@ document.getElementById("saveAndSyncCasBtn").addEventListener("click", async () 
     try {
       payload.passwordEnc = await encryptCasPassword(plainPass);
     } catch (err) {
-      alert("הצפנת הסיסמה נכשלה. נסה שוב מדפדפן מעודכן.");
-      return;
+      return "הצפנת הסיסמה נכשלה. נסה שוב מדפדפן מעודכן.";
     }
   }
   try {
     await db.collection("distributors").doc(dataUid).collection("settings").doc("cas_sync").set(payload, { merge: true });
   } catch (err) {
-    alert("השמירה נכשלה: " + errorHe(err, "נסה שוב בעוד רגע."));
+    return "השמירה נכשלה: " + errorHe(err, "נסה שוב בעוד רגע.");
+  }
+  onbState.casExists = true;
+  return "";
+}
+
+document.getElementById("saveAndSyncCasBtn").addEventListener("click", async () => {
+  if (!guardWrite()) return;
+  const username = document.getElementById("casUserInput").value.trim();
+  const passInput = document.getElementById("casPassInput");
+  const plainPass = passInput.value;
+  const problem = await saveCasCredentials(username, plainPass);
+  if (problem) {
+    alert(problem);
     return;
   }
   passInput.value = "";
@@ -1537,7 +1701,7 @@ async function resolveRole(user) {
       localStorage.setItem(cacheKey, JSON.stringify(r));
       return r;
     }
-    return { role: "owner", dataUid: user.uid };
+    return { role: "owner", dataUid: user.uid, needsProfile: true };
   } catch (err) {
     // בלי קליטה - משתמשים בתפקיד האחרון שנשמר במכשיר
     const cached = localStorage.getItem(cacheKey);
@@ -1581,8 +1745,12 @@ async function startSession(user) {
   }
   const needVerify = !user.emailVerified && user.uid !== ADMIN_UID && userRole === "owner";
   document.getElementById("verifyBanner").classList.toggle("hidden", !needVerify);
+  if (userRole === "owner") {
+    onbState = { needsProfile: Boolean(r.needsProfile) && !registering, routeExists: null, casExists: null, step: onbState.step };
+  }
   bindUserListeners(dataUid);
   if (userRole === "owner") loadDrivers().catch(() => {});
+  if (userRole === "owner") maybeStartOnboarding();
   // כניסה לאתר/לאפליקציה: מסנכרנים (אחרי שזמן הסנכרון האחרון נטען, כדי לא לסנכרן סתם)
   setTimeout(() => requestLiveSync(false), 2500);
 }
