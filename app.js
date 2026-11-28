@@ -2360,10 +2360,20 @@ function computePlan(days, terminals) {
     });
     if (allN < PLAN_MIN_DAYS) return { t, enough: false, n: allN };
     const overall = allSum / allN;
-    const wAvg = sums.map((s, i) => (counts[i] >= 3 ? s / counts[i] : overall));
+    const baseAvg = sums.map((s, i) => (counts[i] >= 3 ? s / counts[i] : overall));
+    // מסוף בעלייה: אם ב-4 השבועות האחרונים הממוצע גבוה ב-15% ומעלה מ-13 השבועות - הצפי עולה לרמה החדשה (רק כלפי מעלה)
+    const recentFrom = localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - 27 * 864e5));
+    const recent = windowDates.filter((d) => d >= recentFrom && d >= first && !isPlanSpecialDate(d))
+      .map((d) => (days.get(d)[tid] || {}).withdrawn || 0);
+    let trend = 1;
+    if (recent.length >= 10 && overall > 0) {
+      const lvl = recent.reduce((a, b) => a + b, 0) / recent.length / overall;
+      if (lvl >= 1.15) trend = lvl;
+    }
+    const wAvg = baseAvg.map((v) => v * trend);
     const spanExpected = (r) => {
       let e = 0;
-      for (let k = 0; k < nextRouteGap(r, rd); k++) e += wAvg[(r + k) % 7];
+      for (let k = 0; k < nextRouteGap(r, rd); k++) e += baseAvg[(r + k) % 7];
       return e;
     };
     // כמה נמשך בפועל מכל יום קו בחלון ועד הביקור הבא, ביחס לצפוי (בלי תקופות שיש בהן חג או משכורות)
@@ -2389,7 +2399,7 @@ function computePlan(days, terminals) {
       for (let k = 0; k < cover; k++) expected += wAvg[(r + k) % 7];
       byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety)) / 5000) * 5) };
     });
-    return { t, enough: true, n: allN, wAvg, overall, byDay, safety, samples: ratios.length };
+    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend };
   });
 
   // מה שנלמד לכל הקו: משכורות, קצבאות, ימי השבוע
@@ -2454,7 +2464,7 @@ function renderPlan(plan) {
       return `<td><b>${r.byDay[d].k}K</b>${note}</td>`;
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
-    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%</span></td>${cells}<td>${base}</td></tr>`;
+    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.trend > 1 ? ` · 📈 בעלייה +${Math.round((r.trend - 1) * 100)}% בחודש האחרון` : ""}</span></td>${cells}<td>${base}</td></tr>`;
   }).join("");
   const foot = `<tr class="plan-total"><td>סה"כ לקו</td>${totals.map((v) => `<td>${v}K</td>`).join("")}<td></td></tr>`;
   const L = plan.learned;
@@ -2469,7 +2479,7 @@ function renderPlan(plan) {
     </table></div>
     <details class="plan-learned-box">
       <summary>איך זה מחושב, ומה עולה מהנתונים</summary>
-      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. על זה מתווספות בחישוב ההתאמות של משכורות, קצבאות וחגים.</p>
+      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. מסוף שב-4 השבועות האחרונים נמשך בו 15% ומעלה יותר מהממוצע מקבל צפי לפי הרמה החדשה (📈). על זה מתווספות בחישוב ההתאמות של משכורות, קצבאות וחגים.</p>
       ${learnedHtml}
     </details>`;
   renderPlanActions(plan);
