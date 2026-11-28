@@ -1268,22 +1268,30 @@ document.getElementById("forgotBtn").addEventListener("click", async () => {
 async function googleSignIn() {
   const errEl = document.getElementById("authError");
   errEl.textContent = "";
+  // Google חוסם התחברות מדפדפנים פנימיים של אפליקציות (וואטסאפ, פייסבוק, אינסטגרם...)
+  const ua = navigator.userAgent || "";
+  if (/FBAN|FBAV|Instagram|WhatsApp|Line\/|Telegram|; wv\)/i.test(ua)) {
+    errEl.textContent = "התחברות עם Google לא עובדת בתוך אפליקציה (למשל קישור שנפתח מוואטסאפ). פתח את האתר בדפדפן Chrome או Safari ונסה שוב.";
+    return;
+  }
   const provider = new firebase.auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" }); // תמיד מאפשר לבחור חשבון Google
-  const standalone = (window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone === true;
   try {
-    if (standalone) {
-      await auth.signInWithRedirect(provider); // באפליקציה המותקנת חלון קופץ לא תמיד עובד
-      return;
-    }
+    // חלון קופץ בלבד: מעבר מלא לדף של Google (redirect) לא חוזר עם המשתמש באתר שלא מתארח ב-Firebase,
+    // כי דפדפנים חוסמים את האחסון המשותף בין הדומיינים
     await auth.signInWithPopup(provider);
   } catch (err) {
-    const code = err && err.code;
+    const code = (err && err.code) || "";
     if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return;
-    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
-      try { await auth.signInWithRedirect(provider); return; } catch (e) { errEl.textContent = errorHe(e, "ההתחברות עם Google נכשלה"); return; }
+    if (code === "auth/popup-blocked") {
+      errEl.textContent = "הדפדפן חסם את חלון ההתחברות של Google. אשר חלונות קופצים לאתר הזה ונסה שוב.";
+      return;
     }
-    errEl.textContent = errorHe(err, "ההתחברות עם Google נכשלה");
+    if (code === "auth/operation-not-supported-in-this-environment" || code === "auth/web-storage-unsupported") {
+      errEl.textContent = "הדפדפן הזה לא מאפשר התחברות עם Google. פתח את האתר ב-Chrome או ב-Safari (לא במצב גלישה פרטית) ונסה שוב.";
+      return;
+    }
+    errEl.textContent = errorHe(err, "ההתחברות עם Google נכשלה") + (code && !AUTH_ERRORS_HE[code] ? ` (${code})` : "");
   }
 }
 document.getElementById("googleBtn").addEventListener("click", googleSignIn);
