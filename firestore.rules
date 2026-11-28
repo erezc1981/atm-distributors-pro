@@ -176,7 +176,7 @@ service cloud.firestore {
             && (!('threshold' in changedKeys()) || (request.resource.data.threshold is number && request.resource.data.threshold >= 0))
             && (!('baseTargetK' in changedKeys()) || request.resource.data.baseTargetK == null
                 || (request.resource.data.baseTargetK is number && request.resource.data.baseTargetK >= 0 && request.resource.data.baseTargetK <= 1000))
-            && (!('sector' in changedKeys()) || request.resource.data.sector in ['jewish', 'haredi', 'arab', 'none'])
+            && (!('sector' in changedKeys()) || request.resource.data.sector in ['jewish', 'haredi', 'arab', 'none', 'mixed'])
             && (!('targetByDay' in changedKeys()) || !('targetByDay' in request.resource.data)
                 || (request.resource.data.targetByDay is map && request.resource.data.targetByDay.size() <= 7
                     && request.resource.data.targetByDay.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6'])))

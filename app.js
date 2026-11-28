@@ -272,6 +272,7 @@ function getTerminalSector(t) {
   if (t.sector === "arab") return "arab";
   if (t.sector === "haredi") return "haredi";
   if (t.sector === "none") return "none";
+  if (t.sector === "mixed") return "mixed";
   return "jewish";
 }
 
@@ -308,8 +309,15 @@ function getEffectiveTargetK(t) {
       : 0;
   // חג יהודי שנבחר משפיע גם על מסופים במגזר הערבי (שם המשיכות עולות)
   const crossPct = sector === "arab" ? Number(ADJUSTMENTS.arabOnJewish?.[activeRules.jewishMode] ?? 0) : 0;
+  // מגזר משולב (יהודי + ערבי): מקבל את המועדים של שני המגזרים. תוספת נכנסת במלואה,
+  // והורדה רק בחצי - כי חלק מהלקוחות של המסוף לא חוגגים באותו יום ולא כדאי שיחסר כסף.
+  const mixedPart = (p) => (p < 0 ? p / 2 : p);
+  const mixedFactor = sector === "mixed"
+    ? (1 + mixedPart(Number(ADJUSTMENTS.jewishMode?.[activeRules.jewishMode] ?? 0)) / 100)
+      * (1 + mixedPart(Number(ADJUSTMENTS.arabMode?.[activeRules.arabMode] ?? 0)) / 100)
+    : 1;
 
-  const totalFactor = (1 + dayPct / 100) * (1 + periodPct / 100) * (1 + sectorPct / 100) * (1 + crossPct / 100);
+  const totalFactor = (1 + dayPct / 100) * (1 + periodPct / 100) * (1 + sectorPct / 100) * (1 + crossPct / 100) * mixedFactor;
   return Math.max(0, Math.round(baseK * totalFactor));
 }
 
@@ -628,7 +636,7 @@ function renderTerminalCard(t, index) {
   const isAlert = rawBalance <= thresholdNum;
   const isDone = Boolean(t.refilled);
   const sector = getTerminalSector(t);
-  const sectorLabel = { arab: "מגזר ערבי", jewish: "מגזר יהודי", haredi: "מגזר חרדי" }[sector] || "ללא מגזר";
+  const sectorLabel = { arab: "מגזר ערבי", jewish: "מגזר יהודי", haredi: "מגזר חרדי", mixed: "יהודי + ערבי" }[sector] || "ללא מגזר";
   const sectorClass = "sector-" + sector;
 
   const paperNeeded = Boolean(t.paperRollNeeded);
@@ -727,8 +735,9 @@ function updateStatsAndList(allTerminals) {
   const terminals = allTerminals;
   const listSource = allTerminals;
   const harediTotal = terminals.filter((t) => getTerminalSector(t) === "haredi").length;
-  const jewishTotal = terminals.filter((t) => getTerminalSector(t) === "jewish").length + harediTotal;
-  const arabTotal = terminals.filter((t) => getTerminalSector(t) === "arab").length;
+  const mixedTotal = terminals.filter((t) => getTerminalSector(t) === "mixed").length; // נספר בשני המגזרים
+  const jewishTotal = terminals.filter((t) => getTerminalSector(t) === "jewish").length + harediTotal + mixedTotal;
+  const arabTotal = terminals.filter((t) => getTerminalSector(t) === "arab").length + mixedTotal;
   document.getElementById("jewishCountLabel").textContent = harediTotal ? `מגזר יהודי + חרדי (${jewishTotal}):` : `מגזר יהודי (${jewishTotal}):`;
   document.getElementById("arabCountLabel").textContent = `מגזר ערבי (${arabTotal}):`;
 
@@ -795,8 +804,8 @@ window.toggleTerminalSector = async function (terminalId) {
   const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
   if (!t) return;
   const currentSector = getTerminalSector(t);
-  // סבב: יהודי -> חרדי -> ערבי -> ללא מגזר -> יהודי
-  const nextSector = { jewish: "haredi", haredi: "arab", arab: "none" }[currentSector] || "jewish";
+  // סבב: יהודי -> חרדי -> ערבי -> יהודי + ערבי -> ללא מגזר -> יהודי
+  const nextSector = { jewish: "haredi", haredi: "arab", arab: "mixed", mixed: "none" }[currentSector] || "jewish";
   await db
     .collection("distributors")
     .doc(dataUid)
