@@ -2429,12 +2429,14 @@ function renderPlan(plan) {
   const ok = plan ? plan.rows.filter((r) => r.enough) : [];
   if (!plan || !ok.length) {
     out.innerHTML = canImportHistory()
-      ? "⏳ אין עדיין מספיק היסטוריה (צריך לפחות 3 שבועות של ימים רגילים למסוף). יש לך דוחות פעילות יומית מהעבר? העלה אותם למטה ותקבל המלצה כבר עכשיו."
+      ? "⏳ אין עדיין מספיק היסטוריה (צריך לפחות 3 שבועות של ימים רגילים למסוף). יש לך דוחות פעילות יומית מהעבר? העלה אותם בכרטיס \"העלאת דוחות עבר\" ותקבל המלצה כבר עכשיו."
       : "⏳ אין עדיין מספיק היסטוריה (צריך לפחות 3 שבועות של ימים רגילים למסוף).";
+    renderPlanActions(plan);
     return;
   }
   if (!plan.rd.length) {
-    out.textContent = "לא הוגדרו ימי קו בהגדרות.";
+    out.textContent = "לא הוגדרו ימי קו. אפשר לקבוע אותם בתפריט ← ימי קו לחלוקה.";
+    renderPlanActions(plan);
     return;
   }
   const fmtD = (iso) => new Date(iso + "T12:00:00").toLocaleDateString("he-IL");
@@ -2461,37 +2463,62 @@ function renderPlan(plan) {
       התוספת בחישוב: משכורות +${ADJUSTMENTS.monthPeriod.salaries}%, קצבאות +${ADJUSTMENTS.monthPeriod.allowances}%${periodPctSource === "learned" ? " - לפי הנתונים שלך ועוד 5% ביטחון." : " (ברירת מחדל)."}
       היום החזק בשבוע: ${DAYS[L.strongDay]}, החלש: ${DAYS[L.weakDay]}.</div>` : "";
   out.innerHTML = `
-    <div class="plan-sub" style="margin:4px 0 6px;">יעד מילוי ליום רגיל: הממוצע של כל מסוף בכל יום בשבוע, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי למסוף, מעוגל ל-5K. מסוף שהצריכה בו קופצת מקבל מקדם גבוה יותר (10%–60%, לפי כמה חרג מהממוצע ב-13 השבועות האחרונים). ההתאמות של משכורות, קצבאות וחגים מתווספות עליו בחישוב כרגיל.</div>
+    <p class="rep-hint">היעד = כמה כסף צריך להיות במסוף אחרי הביקור, עד הביקור הבא. ✓ = כבר מוגדר באתר.</p>
     <div class="plan-wrap"><table class="report-table plan-table">
       <tr><th>מסוף</th>${head}<th>יעד כללי</th></tr>${body}${foot}
     </table></div>
-    ${learnedHtml}
-    ${canImportHistory() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
-      <button id="applyPlanBtn" type="button" class="btn-primary">✅ החל כיעד לפי יום ביקור</button>
-      <button id="clearPlanBtn" type="button">בטל יעדים לפי יום</button>
-    </div>
-    <div class="plan-sub" style="margin-top:6px;">${planAuto && planAuto.enabled
-      ? `🔄 היעדים מתעדכנים אוטומטית פעם בשבוע, בכניסה לאתר. עודכנו לאחרונה: ${new Date(Number(planAuto.at)).toLocaleDateString("he-IL")}. <button id="planAutoToggle" type="button" class="link-btn">הפסק עדכון אוטומטי</button>`
-      : `העדכון האוטומטי כבוי. <button id="planAutoToggle" type="button" class="link-btn">הפעל עדכון שבועי</button> (מתחיל אחרי "החל כיעד").`}</div>` : ""}`;
-  const applyBtn = document.getElementById("applyPlanBtn");
-  if (applyBtn) applyBtn.addEventListener("click", applyPlanTargets);
-  const autoBtn = document.getElementById("planAutoToggle");
-  if (autoBtn) autoBtn.addEventListener("click", async () => {
-    if (!guardManage()) return;
-    const enable = !(planAuto && planAuto.enabled);
-    planAuto = { enabled: enable, at: planAuto ? planAuto.at : Date.now() };
-    try {
-      await db.collection("distributors").doc(dataUid).collection("settings").doc("route")
-        .set({ days: routeDays, planAuto }, { merge: true });
-      showToast(enable ? "העדכון השבועי הופעל" : "העדכון השבועי הופסק");
-    } catch (err) {
-      alert(errorHe(err, "השמירה נכשלה"));
-    }
-    renderPlan(lastPlan);
-  });
-  const clearBtn = document.getElementById("clearPlanBtn");
-  if (clearBtn) clearBtn.addEventListener("click", clearPlanTargets);
+    <details class="plan-learned-box">
+      <summary>איך זה מחושב, ומה עולה מהנתונים</summary>
+      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. על זה מתווספות בחישוב ההתאמות של משכורות, קצבאות וחגים.</p>
+      ${learnedHtml}
+    </details>`;
+  renderPlanActions(plan);
 }
+
+// הכרטיס העליון: מצב היעדים, כפתור ההחלה והעדכון האוטומטי
+function renderPlanActions(plan) {
+  const card = document.getElementById("planActionsCard");
+  if (!card) return;
+  card.classList.toggle("hidden", !canImportHistory());
+  if (!canImportHistory()) return;
+  const ok = plan && plan.rd && plan.rd.length ? plan.rows.filter((r) => r.enough) : [];
+  const applyBtn = document.getElementById("applyPlanBtn");
+  const status = document.getElementById("planStatusLine");
+  applyBtn.disabled = !ok.length;
+  if (!ok.length) {
+    status.textContent = "אין עדיין מספיק נתונים להמלצה. העלה דוחות עבר בכרטיס שמתחת.";
+  } else {
+    const same = ok.filter((r) => plan.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k)).length;
+    const any = ok.some((r) => plan.rd.some((d) => dayTargetK(r.t, d) !== null));
+    status.textContent = same === ok.length
+      ? `✓ היעדים באתר מעודכנים לפי הטבלה (${ok.length} מסופים).`
+      : any
+        ? `⚠️ ב-${ok.length - same} מסופים היעד שמוגדר שונה מההמלצה העדכנית. לחץ כדי לעדכן.`
+        : "עדיין לא הוגדרו יעדים לפי יום. לחץ כדי לקבוע אותם לפי הטבלה למטה.";
+  }
+  const auto = document.getElementById("planAutoInput");
+  auto.checked = Boolean(planAuto && planAuto.enabled);
+  document.getElementById("planAutoNote").textContent = planAuto && planAuto.enabled && planAuto.at
+    ? `האתר יחשב ויעדכן את היעדים לבד פעם בשבוע, כשתיכנס. עודכן לאחרונה: ${new Date(Number(planAuto.at)).toLocaleDateString("he-IL")}.`
+    : "כשמסומן, האתר יחשב ויעדכן את היעדים לבד פעם בשבוע, כשתיכנס.";
+}
+
+document.getElementById("applyPlanBtn").addEventListener("click", applyPlanTargets);
+document.getElementById("clearPlanBtn").addEventListener("click", clearPlanTargets);
+document.getElementById("planAutoInput").addEventListener("change", async (e) => {
+  if (!guardManage()) { e.target.checked = !e.target.checked; return; }
+  const enable = e.target.checked;
+  planAuto = { enabled: enable, at: planAuto && planAuto.at ? planAuto.at : Date.now() };
+  try {
+    await db.collection("distributors").doc(dataUid).collection("settings").doc("route")
+      .set({ days: routeDays, planAuto }, { merge: true });
+    showToast(enable ? "העדכון השבועי הופעל" : "העדכון השבועי הופסק");
+  } catch (err) {
+    e.target.checked = !enable;
+    alert(errorHe(err, "השמירה נכשלה"));
+  }
+  renderPlanActions(lastPlan);
+});
 
 async function loadPlan(force) {
   const box = document.getElementById("planSection");
@@ -2499,6 +2526,8 @@ async function loadPlan(force) {
   box.classList.toggle("hidden", !planEnabled());
   if (!planEnabled()) return;
   document.getElementById("historyImportBox").classList.toggle("hidden", !canImportHistory());
+  document.getElementById("planActionsCard").classList.toggle("hidden", !canImportHistory());
+  document.getElementById("planStatusLine").textContent = "טוען...";
   const out = document.getElementById("planOutput");
   out.textContent = "טוען...";
   let days;
