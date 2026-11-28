@@ -94,6 +94,7 @@ let unsubscribeProfile = null;
 let selectedPlan = { id: "monthly", label: "חודשי (₪29 / חודש)" };
 let subscriptionValid = true;
 let registering = false; // בזמן הרשמה באימייל הפרופיל עוד לא נוצר - לא מציגים את שלב פתיחת החשבון
+let termsAcceptedAtLogin = false; // סימן "קראתי" במסך הכניסה לפני ההמשך עם Google
 let onbState = { needsProfile: false, routeExists: null, casExists: null, step: null }; // מדריך הכניסה הראשונה
 
 // מפתח ציבורי להצפנת סיסמת כספונט (RSA-OAEP SHA-256). המפתח הפרטי נמצא רק ב-GitHub Secret של הסנכרון.
@@ -1274,6 +1275,16 @@ async function googleSignIn() {
     errEl.textContent = "התחברות עם Google לא עובדת בתוך אפליקציה (למשל קישור שנפתח מוואטסאפ). פתח את האתר בדפדפן Chrome או Safari ונסה שוב.";
     return;
   }
+  const terms = document.getElementById("termsCheckbox");
+  const termsLabel = document.getElementById("termsLabel");
+  if (!terms.checked) {
+    errEl.textContent = "יש לסמן \"קראתי ואני מסכים/ה לתנאי השימוש ולמדיניות הפרטיות\" לפני ההמשך עם Google.";
+    termsLabel.classList.add("need");
+    terms.focus();
+    return;
+  }
+  termsLabel.classList.remove("need");
+  termsAcceptedAtLogin = true;
   const provider = new firebase.auth.GoogleAuthProvider();
   provider.setCustomParameters({ prompt: "select_account" }); // תמיד מאפשר לבחור חשבון Google
   try {
@@ -1295,6 +1306,9 @@ async function googleSignIn() {
   }
 }
 document.getElementById("googleBtn").addEventListener("click", googleSignIn);
+document.getElementById("termsCheckbox").addEventListener("change", (e) => {
+  if (e.target.checked) document.getElementById("termsLabel").classList.remove("need");
+});
 auth.getRedirectResult().catch((err) => {
   const el = document.getElementById("authError");
   if (el) el.textContent = errorHe(err, "ההתחברות עם Google נכשלה");
@@ -1337,7 +1351,21 @@ function showOnbStep(step) {
 
 function maybeStartOnboarding() {
   if (userRole !== "owner" || !currentUser || onbState.step) return;
-  if (onbState.needsProfile) { showOnbStep("terms"); return; }
+  if (onbState.needsProfile) {
+    if (termsAcceptedAtLogin) {
+      // התנאים אושרו כבר במסך הכניסה - פותחים את החשבון ישר וממשיכים לימי הקו
+      termsAcceptedAtLogin = false;
+      onbState.step = "creating";
+      createTrialProfile().catch((err) => {
+        onbState.step = null;
+        showOnbStep("terms");
+        alert(errorHe(err, "פתיחת החשבון נכשלה. נסה שוב."));
+      });
+      return;
+    }
+    showOnbStep("terms");
+    return;
+  }
   if (onbIsDone() || onbState.routeExists === null || onbState.casExists === null) return;
   if (onbState.routeExists && onbState.casExists) return; // כבר מוגדר - לא מציגים
   showOnbStep(onbState.routeExists ? "cas" : "route");
@@ -1349,6 +1377,23 @@ function finishOnboarding() {
   closeSheets();
 }
 
+async function createTrialProfile() {
+  const now = Date.now();
+  await db.collection("distributors").doc(currentUser.uid).set({
+    email: currentUser.email || "",
+    subscriptionStatus: "trial",
+    createdAt: now,
+    trialEndsAt: now + TRIAL_DAYS_DEFAULT * 24 * 60 * 60 * 1000,
+    termsAcceptedAt: now,
+    termsVersion: TERMS_VERSION,
+    ...referralField(currentUser.uid)
+  });
+  try { localStorage.removeItem("atm_ref"); } catch (err) { /* ignore */ }
+  onbState.needsProfile = false;
+  showOnbStep("route");
+  await startSession(currentUser); // טוען מחדש את החשבון החדש (המדריך נשאר פתוח)
+}
+
 document.getElementById("onbCreateBtn").addEventListener("click", async (e) => {
   if (!document.getElementById("onbTermsCheckbox").checked) {
     alert("יש לאשר את תנאי השימוש ומדיניות הפרטיות כדי להמשיך.");
@@ -1357,20 +1402,7 @@ document.getElementById("onbCreateBtn").addEventListener("click", async (e) => {
   const btn = e.currentTarget;
   btn.disabled = true;
   try {
-    const now = Date.now();
-    await db.collection("distributors").doc(currentUser.uid).set({
-      email: currentUser.email || "",
-      subscriptionStatus: "trial",
-      createdAt: now,
-      trialEndsAt: now + TRIAL_DAYS_DEFAULT * 24 * 60 * 60 * 1000,
-      termsAcceptedAt: now,
-      termsVersion: TERMS_VERSION,
-      ...referralField(currentUser.uid)
-    });
-    try { localStorage.removeItem("atm_ref"); } catch (err) { /* ignore */ }
-    onbState.needsProfile = false;
-    showOnbStep("route");
-    await startSession(currentUser); // טוען מחדש את החשבון החדש (המדריך נשאר פתוח)
+    await createTrialProfile();
   } catch (err) {
     alert(errorHe(err, "פתיחת החשבון נכשלה. נסה שוב."));
   } finally {
