@@ -73,7 +73,10 @@ service cloud.firestore {
         && (!('periodPct' in d) || (d.periodPct is map
             && d.periodPct.keys().hasOnly(['salaries', 'allowances', 'at'])
             && d.periodPct.salaries is number && d.periodPct.salaries >= 0 && d.periodPct.salaries <= 100
-            && d.periodPct.allowances is number && d.periodPct.allowances >= 0 && d.periodPct.allowances <= 100));
+            && d.periodPct.allowances is number && d.periodPct.allowances >= 0 && d.periodPct.allowances <= 100))
+        && (!('planAuto' in d) || (d.planAuto is map
+            && d.planAuto.keys().hasOnly(['enabled', 'at'])
+            && d.planAuto.enabled is bool && d.planAuto.at is number));
     }
 
     function changedKeys() {
@@ -244,11 +247,11 @@ service cloud.firestore {
         allow read: if ownerOrActiveDriver(uid);
         allow create: if isOwner(uid)
           && hasValidSub(uid)
-          && request.resource.data.keys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct'])
+          && request.resource.data.keys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct', 'planAuto'])
           && validRoute(request.resource.data);
         allow update: if isOwner(uid)
           && hasValidSub(uid)
-          && changedKeys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct'])
+          && changedKeys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct', 'planAuto'])
           && validRoute(request.resource.data);
       }
 
