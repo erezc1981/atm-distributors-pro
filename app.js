@@ -608,11 +608,6 @@ document.addEventListener("click", (e) => {
   const proxy = e.target.closest("[data-proxy]");
   if (proxy) { document.getElementById(proxy.getAttribute("data-proxy"))?.click(); return; }
   if (e.target.closest("[data-scroll-top]")) { closeSheets(); window.scrollTo({ top: 0, behavior: "smooth" }); return; }
-  if (e.target.closest("[data-toggle-hidden]")) {
-    const cb = document.getElementById("showHiddenInput");
-    cb.checked = !cb.checked;
-    updateStatsAndList(currentTerminals);
-  }
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheets(); });
 
@@ -657,7 +652,7 @@ function renderTerminalCard(t, index) {
     fillDisplayHtml = `<span class="fill-display ok-badge">תקין (0)</span>`;
   }
 
-  const isHidden = Boolean(t.hidden);
+  const isHidden = false; // הסתרת מסופים בוטלה - כל המסופים מוצגים
   const cardClasses = [
     "terminal-card",
     isAlert && !isHidden ? "" : "ok",
@@ -710,7 +705,6 @@ function renderTerminalCard(t, index) {
         <button type="button" class="owner-only" data-act="editTerminalThreshold" data-id="${safeIdAttr}">🔔 סף התראה</button>
         <button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="-1">▲ הזז למעלה</button>
         <button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="1">▼ הזז למטה</button>
-        <button type="button" class="owner-only" data-act="toggleHidden" data-id="${safeIdAttr}">${isHidden ? "👁 החזר לרשימה" : "🙈 הסתר מסוף"}</button>
       </div>
     </article>`;
 }
@@ -729,10 +723,8 @@ window.toggleMore = function (terminalId) {
 };
 
 function updateStatsAndList(allTerminals) {
-  // מסופים מוסתרים לא נספרים בסיכומים ובהתראות; מוצגים רק כשמסמנים "הצג מסופים מוסתרים"
-  const showHidden = document.getElementById("showHiddenInput").checked;
-  const terminals = allTerminals.filter((t) => !t.hidden);
-  const listSource = showHidden ? allTerminals : terminals;
+  const terminals = allTerminals;
+  const listSource = allTerminals;
   const harediTotal = terminals.filter((t) => getTerminalSector(t) === "haredi").length;
   const jewishTotal = terminals.filter((t) => getTerminalSector(t) === "jewish").length + harediTotal;
   const arabTotal = terminals.filter((t) => getTerminalSector(t) === "arab").length;
@@ -765,15 +757,6 @@ function updateStatsAndList(allTerminals) {
     listEl.innerHTML = `<div class="panel status-note">${escapeHtml(emptyText)}</div>`;
   } else {
     listEl.innerHTML = listed.map((t, idx) => renderTerminalCard(t, idx)).join("");
-  }
-  // קישור להצגת / הסתרת מסופים מוסתרים, מתחת לרשימה
-  const hiddenCount = allTerminals.length - terminals.length;
-  if (hiddenCount > 0 && userRole === "owner") {
-    listEl.insertAdjacentHTML("beforeend", `<button type="button" class="hidden-toggle" data-toggle-hidden>
-      ${showHidden
-        ? (hiddenCount === 1 ? "🙈 הסתר שוב את המסוף המוסתר" : `🙈 הסתר שוב את ${hiddenCount} המסופים המוסתרים`)
-        : `👁 ${hiddenCount === 1 ? "מסוף אחד מוסתר" : `${hiddenCount} מסופים מוסתרים`} · הצג`}
-    </button>`);
   }
 
   const totalBalance = filtered.reduce((acc, t) => acc + Number(t.balance ?? 0), 0);
@@ -834,17 +817,18 @@ window.togglePaperRoll = async function (terminalId) {
     .set({ paperRollNeeded: nextState }, { merge: true });
 };
 
-window.toggleHidden = async function (terminalId) {
-  if (!guardManage()) return;
-  const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
-  if (!t) return;
-  await db
-    .collection("distributors")
-    .doc(dataUid)
-    .collection("terminals")
-    .doc(String(terminalId))
-    .set({ hidden: !Boolean(t.hidden) }, { merge: true });
-};
+// הסתרת מסופים בוטלה: מסופים שהוסתרו בעבר חוזרים לרשימה (גם בהתראות שהשרת שולח)
+let unhideTried = false;
+function unhideLegacyTerminals() {
+  if (unhideTried || userRole !== "owner" || !subscriptionValid || !dataUid) return;
+  const hidden = currentTerminals.filter((t) => t.hidden);
+  if (!hidden.length) return;
+  unhideTried = true;
+  const batch = db.batch();
+  const col = db.collection("distributors").doc(dataUid).collection("terminals");
+  hidden.forEach((t) => batch.set(col.doc(String(t.id)), { hidden: false }, { merge: true }));
+  batch.commit().catch((err) => console.warn("unhide terminals:", err && err.code));
+}
 
 // שינוי סדר המסלול: מחליף מקום עם המסוף הסמוך ושומר סדר רציף 1..N
 window.moveTerminal = async function (terminalId, dir) {
@@ -852,10 +836,7 @@ window.moveTerminal = async function (terminalId, dir) {
   const list = [...currentTerminals];
   const idx = list.findIndex((x) => String(x.id) === String(terminalId));
   if (idx < 0) return;
-  // מדלגים על מסופים מוסתרים שלא מוצגים, כדי שההזזה תיראה ברשימה
-  const showHidden = document.getElementById("showHiddenInput").checked;
-  let target = idx + dir;
-  while (!showHidden && target >= 0 && target < list.length && list[target].hidden) target += dir;
+  const target = idx + dir;
   if (target < 0 || target >= list.length) return;
   [list[idx], list[target]] = [list[target], list[idx]];
   const batch = db.batch();
@@ -1108,6 +1089,7 @@ function bindUserListeners(uid) {
       .map((d) => ({ ...d.data(), id: d.id }))
       .sort((a, b) => Number(a.order ?? 9999) - Number(b.order ?? 9999));
     updateStatsAndList(currentTerminals);
+    unhideLegacyTerminals();
     maybeAutoApplyPlan();
   }, (err) => {
     if (err && err.code === "permission-denied" && userRole === "driver") {
@@ -1480,10 +1462,6 @@ document.getElementById("toggleAlertsBtn").addEventListener("click", () => {
   toggleSheet("alertsPanel");
 });
 
-document.getElementById("showHiddenInput").addEventListener("change", () => {
-  updateStatsAndList(currentTerminals);
-});
-
 document.getElementById("saveAlertsBtn").addEventListener("click", async () => {
   if (!guardWrite()) return;
   const phone = document.getElementById("alertPhoneInput").value.replace(/[^\d+]/g, "");
@@ -1583,7 +1561,7 @@ document.getElementById("saveAndSyncCasBtn").addEventListener("click", async () 
 });
 
 document.getElementById("whatsappBtn").addEventListener("click", () => {
-  const visibleTerminals = currentTerminals.filter((t) => !t.hidden);
+  const visibleTerminals = currentTerminals;
   const totalToLoad = visibleTerminals.reduce(
     (acc, t) => acc + (t.refilled ? 0 : calcLoadAmountILS(t.balance, getEffectiveTargetK(t))),
     0
@@ -1617,7 +1595,7 @@ document.getElementById("whatsappBtn").addEventListener("click", () => {
 
 // רשימת הערות + נייר לכל המסופים (לפי סדר הקו), להכנת ציוד לפני יציאה לקו
 document.getElementById("sendNotesBtn").addEventListener("click", () => {
-  const visible = currentTerminals.filter((t) => !t.hidden);
+  const visible = currentTerminals;
   const items = [];
   let paperCount = 0;
   visible.forEach((t, idx) => {
@@ -1951,7 +1929,7 @@ async function buildAiContext(question) {
   const { days, refills } = await loadAiHistoryData();
   const today = localIsoDate(new Date());
   const full = days.filter((d) => d.date < today);
-  const visible = currentTerminals.filter((t) => !t.hidden);
+  const visible = currentTerminals;
   const val = (d, tid, f) => Number(((d.terminals || {})[tid] || {})[f] || 0);
   const avg = (arr, tid, f) => arr.length ? Math.round(arr.reduce((s, d) => s + val(d, tid, f), 0) / arr.length) : null;
   const mentioned = visible.filter((t) => aiMentions(question, t.name));
@@ -2392,7 +2370,7 @@ async function loadTrends() {
     ? arr.reduce((s, d) => s + Number(((d.terminals || {})[tid] || {})[field] || 0), 0) / arr.length
     : 0;
   const cover = coverDaysForNextVisit();
-  const visible = currentTerminals.filter((t) => !t.hidden);
+  const visible = currentTerminals;
 
   lastTrends = visible.map((t) => {
     const tid = String(t.id);
@@ -2720,7 +2698,7 @@ async function loadPlan(force) {
     out.textContent = errorHe(err, "טעינת ההיסטוריה נכשלה");
     return;
   }
-  lastPlan = computePlan(days, currentTerminals.filter((t) => !t.hidden));
+  lastPlan = computePlan(days, currentTerminals);
   await syncPeriodPct(lastPlan && lastPlan.learned);
   renderPlan(lastPlan);
 }
@@ -2789,7 +2767,7 @@ async function maybeAutoApplyPlan() {
   planAutoTried = true;
   try {
     const days = await loadHistoryDays(true);
-    const plan = computePlan(days, currentTerminals.filter((t) => !t.hidden));
+    const plan = computePlan(days, currentTerminals);
     if (!plan || !plan.rd.length || !plan.rows.some((r) => r.enough)) return;
     lastPlan = plan;
     await syncPeriodPct(plan.learned);
@@ -3152,7 +3130,7 @@ auth.onAuthStateChanged((user) => {
 });
   
 // לחיצות בכרטיסי המסופים (במקום onclick בתוך ה-HTML - מאפשר מדיניות אבטחת תוכן קשיחה)
-const CARD_ACTIONS = ["navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal","toggleHidden"];
+const CARD_ACTIONS = ["navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn || !CARD_ACTIONS.includes(btn.dataset.act)) return;
