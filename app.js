@@ -1035,6 +1035,10 @@ function bindUserListeners(uid) {
     const days = Array.isArray(data.days) && data.days.length ? data.days : [0, 2, 4];
     routeDays = days.map(Number).filter((d) => d >= 0 && d <= 6);
     applyPeriodPct(data.periodPct && typeof data.periodPct === "object" ? data.periodPct : null, "learned");
+    planAuto = data.planAuto && typeof data.planAuto === "object" ? data.planAuto : null;
+    routeLoaded = true;
+    planAutoTried = false;
+    setTimeout(maybeAutoApplyPlan, 0);
     renderDaysSelector(routeDays);
     let local = null;
     try { local = JSON.parse(localStorage.getItem(`atm_rules_${uid}`) || "null"); } catch (e) { /* ignore */ }
@@ -1089,6 +1093,7 @@ function bindUserListeners(uid) {
       .map((d) => ({ ...d.data(), id: d.id }))
       .sort((a, b) => Number(a.order ?? 9999) - Number(b.order ?? 9999));
     updateStatsAndList(currentTerminals);
+    maybeAutoApplyPlan();
   }, (err) => {
     if (err && err.code === "permission-denied" && userRole === "driver") {
       document.getElementById("terminalsList").innerHTML =
@@ -2464,9 +2469,26 @@ function renderPlan(plan) {
     ${canImportHistory() ? `<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
       <button id="applyPlanBtn" type="button" class="btn-primary">✅ החל כיעד לפי יום ביקור</button>
       <button id="clearPlanBtn" type="button">בטל יעדים לפי יום</button>
-    </div>` : ""}`;
+    </div>
+    <div class="plan-sub" style="margin-top:6px;">${planAuto && planAuto.enabled
+      ? `🔄 היעדים מתעדכנים אוטומטית פעם בשבוע, בכניסה לאתר. עודכנו לאחרונה: ${new Date(Number(planAuto.at)).toLocaleDateString("he-IL")}. <button id="planAutoToggle" type="button" class="link-btn">הפסק עדכון אוטומטי</button>`
+      : `העדכון האוטומטי כבוי. <button id="planAutoToggle" type="button" class="link-btn">הפעל עדכון שבועי</button> (מתחיל אחרי "החל כיעד").`}</div>` : ""}`;
   const applyBtn = document.getElementById("applyPlanBtn");
   if (applyBtn) applyBtn.addEventListener("click", applyPlanTargets);
+  const autoBtn = document.getElementById("planAutoToggle");
+  if (autoBtn) autoBtn.addEventListener("click", async () => {
+    if (!guardManage()) return;
+    const enable = !(planAuto && planAuto.enabled);
+    planAuto = { enabled: enable, at: planAuto ? planAuto.at : Date.now() };
+    try {
+      await db.collection("distributors").doc(dataUid).collection("settings").doc("route")
+        .set({ days: routeDays, planAuto }, { merge: true });
+      showToast(enable ? "העדכון השבועי הופעל" : "העדכון השבועי הופסק");
+    } catch (err) {
+      alert(errorHe(err, "השמירה נכשלה"));
+    }
+    renderPlan(lastPlan);
+  });
   const clearBtn = document.getElementById("clearPlanBtn");
   if (clearBtn) clearBtn.addEventListener("click", clearPlanTargets);
 }
@@ -2531,9 +2553,48 @@ async function syncPeriodPct(learned) {
   }
 }
 
-async function writeDayTargets(build, doneMsg) {
+// ---------- עדכון אוטומטי של היעדים לפי יום (פעם בשבוע) ----------
+const PLAN_AUTO_EVERY_MS = 7 * 864e5;
+let planAuto = null;       // { enabled, at } מתוך settings/route
+let routeLoaded = false;
+let planAutoTried = false; // פעם אחת לכל כניסה
+
+async function savePlanAuto(enabled) {
+  planAuto = { enabled: Boolean(enabled), at: Date.now() };
+  try {
+    await db.collection("distributors").doc(dataUid).collection("settings").doc("route")
+      .set({ days: routeDays, planAuto }, { merge: true });
+  } catch (err) {
+    console.warn("plan auto save:", err && err.code);
+  }
+}
+
+// בכניסה לאתר: אם המפיץ החיל יעדים לפי יום והעדכון האחרון היה לפני שבוע ומעלה - מחשבים מחדש ושומרים
+async function maybeAutoApplyPlan() {
+  if (planAutoTried || !routeLoaded || !currentTerminals.length) return;
+  if (!canImportHistory() || !subscriptionValid || !planAuto || !planAuto.enabled) return;
+  if (Date.now() - Number(planAuto.at || 0) < PLAN_AUTO_EVERY_MS) return;
+  planAutoTried = true;
+  try {
+    const days = await loadHistoryDays(true);
+    const plan = computePlan(days, currentTerminals.filter((t) => !t.hidden));
+    if (!plan || !plan.rd.length || !plan.rows.some((r) => r.enough)) return;
+    lastPlan = plan;
+    await syncPeriodPct(plan.learned);
+    const done = await writeDayTargets((r) => {
+      const map = {};
+      plan.rd.forEach((d) => { map[String(d)] = r.byDay[d].k; });
+      return map;
+    }, (n) => `🔄 היעדים לפי יום עודכנו אוטומטית לפי הנתונים האחרונים (${n} מסופים)`, true);
+    if (done) await savePlanAuto(true);
+  } catch (err) {
+    console.warn("plan auto apply:", err && err.code);
+  }
+}
+
+async function writeDayTargets(build, doneMsg, quiet) {
   const ok = lastPlan ? lastPlan.rows.filter((r) => r.enough) : [];
-  if (!ok.length) return;
+  if (!ok.length) return false;
   const batch = db.batch();
   ok.forEach((r) => {
     batch.update(db.collection("distributors").doc(dataUid).collection("terminals").doc(String(r.t.id)),
@@ -2542,26 +2603,31 @@ async function writeDayTargets(build, doneMsg) {
   try {
     await batch.commit();
     showToast(doneMsg(ok.length));
+    return true;
   } catch (err) {
-    alert(errorHe(err, "העדכון נכשל"));
+    if (quiet) console.warn("targets update:", err && err.code);
+    else alert(errorHe(err, "העדכון נכשל"));
+    return false;
   }
 }
 
 async function applyPlanTargets() {
   if (!canImportHistory() || !guardManage() || !lastPlan) return;
   if (!confirm("לקבוע לכל מסוף יעד מילוי לפי יום הביקור, לפי הטבלה? היעד הכללי נשאר לימים שאין להם יעד.")) return;
-  await writeDayTargets((r) => {
+  const done = await writeDayTargets((r) => {
     const map = {};
     lastPlan.rd.forEach((d) => { map[String(d)] = r.byDay[d].k; });
     return map;
-  }, (n) => `נקבעו יעדים לפי יום ל-${n} מסופים`);
+  }, (n) => `נקבעו יעדים לפי יום ל-${n} מסופים. מעכשיו הם יתעדכנו אוטומטית פעם בשבוע.`);
+  if (done) await savePlanAuto(true);
   loadPlan(false);
 }
 
 async function clearPlanTargets() {
   if (!canImportHistory() || !guardManage() || !lastPlan) return;
   if (!confirm("לבטל את היעדים לפי יום ולחזור ליעד הכללי של כל מסוף?")) return;
-  await writeDayTargets(() => firebase.firestore.FieldValue.delete(), (n) => `בוטלו היעדים לפי יום ב-${n} מסופים`);
+  const done = await writeDayTargets(() => firebase.firestore.FieldValue.delete(), (n) => `בוטלו היעדים לפי יום ב-${n} מסופים`);
+  if (done) await savePlanAuto(false);
   loadPlan(false);
 }
 
