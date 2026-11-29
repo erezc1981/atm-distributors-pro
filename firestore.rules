@@ -168,7 +168,7 @@ service cloud.firestore {
             && changedKeys().hasOnly([
                  'sector', 'paperRollNeeded', 'threshold', 'notes', 'baseTargetK',
                  'refilled', 'lastRefilledAt', 'lastRefillId', 'hidden', 'order',
-                 'address', 'lat', 'lng', 'locationAt', 'photoAt', 'targetByDay'
+                 'address', 'lat', 'lng', 'locationAt', 'photoAt', 'targetByDay', 'manualTarget'
                ])
             && validNotes(request.resource.data)
             && validLocation(request.resource.data)
@@ -177,6 +177,7 @@ service cloud.firestore {
             && (!('baseTargetK' in changedKeys()) || request.resource.data.baseTargetK == null
                 || (request.resource.data.baseTargetK is number && request.resource.data.baseTargetK >= 0 && request.resource.data.baseTargetK <= 1000))
             && (!('sector' in changedKeys()) || request.resource.data.sector in ['jewish', 'haredi', 'arab', 'none', 'mixed'])
+            && (!('manualTarget' in changedKeys()) || request.resource.data.manualTarget is bool)
             && (!('targetByDay' in changedKeys()) || !('targetByDay' in request.resource.data)
                 || (request.resource.data.targetByDay is map && request.resource.data.targetByDay.size() <= 7
                     && request.resource.data.targetByDay.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6'])))
