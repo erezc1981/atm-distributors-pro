@@ -913,30 +913,36 @@ window.editTerminalNote = async function (terminalId) {
 window.openEditTargetModal = async function (terminalId) {
   if (!guardManage()) return;
   const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
-  const initialVal = hasConfiguredTargetK(t) ? String(Number(t.baseTargetK)) : "";
-  const input = prompt(`הזן יעד מילוי באלפים (k) למסוף ${terminalId}:`, initialVal);
+  const ref = db.collection("distributors").doc(dataUid).collection("terminals").doc(String(terminalId));
+  const perDay = dayTargetK(t, activeRules.refillDay);
+  const initialVal = perDay !== null ? String(perDay) : hasConfiguredTargetK(t) ? String(Number(t.baseTargetK)) : "";
+  const input = prompt(
+    `יעד מילוי באלפים (K) למסוף ${t && t.name ? t.name : terminalId}.\n`
+    + `יעד שתזין כאן הוא ידני: יחול על כל ימי הקו, והעדכון האוטומטי לא ישנה אותו.\n`
+    + `השאר ריק כדי לחזור ליעד המחושב לפי הנתונים.`,
+    initialVal
+  );
   if (input === null) return;
   const trimmed = input.trim();
-  if (trimmed === "") {
-    await db
-      .collection("distributors")
-      .doc(dataUid)
-      .collection("terminals")
-      .doc(String(terminalId))
-      .set({ baseTargetK: null }, { merge: true });
-    return;
+  try {
+    if (trimmed === "") {
+      // חזרה לחישוב: מבטלים את הנעילה; היעד לפי יום יחושב מחדש בעדכון הבא או בלחיצה על "החל"
+      await ref.set({ baseTargetK: null, manualTarget: false, targetByDay: firebase.firestore.FieldValue.delete() }, { merge: true });
+      showToast("היעד הידני בוטל. היעד יחושב מחדש בלחיצה על \"החל יעדים לפי יום ביקור\" או בעדכון השבועי.");
+      return;
+    }
+    const parsedK = Number(trimmed);
+    if (!Number.isFinite(parsedK) || parsedK < 0 || parsedK > 1000) {
+      alert("יש להזין מספר תקין באלפים");
+      return;
+    }
+    const map = {};
+    [...new Set(routeDays)].forEach((d) => { map[String(d)] = parsedK; });
+    await ref.set({ baseTargetK: parsedK, targetByDay: map, manualTarget: true }, { merge: true });
+    showToast(`🔒 נקבע יעד ידני ${parsedK}K. העדכון האוטומטי לא ישנה אותו.`);
+  } catch (err) {
+    alert(errorHe(err, "השמירה נכשלה"));
   }
-  const parsedK = Number(trimmed);
-  if (!Number.isFinite(parsedK) || parsedK < 0) {
-    alert("יש להזין מספר תקין באלפים");
-    return;
-  }
-  await db
-    .collection("distributors")
-    .doc(dataUid)
-    .collection("terminals")
-    .doc(String(terminalId))
-    .set({ baseTargetK: parsedK }, { merge: true });
 };
 
 window.toggleCompleted = async function (terminalId) {
@@ -2693,8 +2699,12 @@ function renderPlan(plan) {
     const name = escapeHtml(r.t.name || r.t.id);
     if (!r.enough) return `<tr><td>${name}</td><td colspan="${plan.rd.length + 1}" class="plan-sub">אין מספיק נתונים (${r.n} ימים)</td></tr>`;
     const cells = plan.rd.map((d, i) => {
-      totals[i] += r.byDay[d].k;
       const cur = dayTargetK(r.t, d);
+      if (r.t.manualTarget && cur !== null) {
+        totals[i] += cur;
+        return `<td><b>${cur}K</b> <span class="plan-sub">🔒 ידני</span><br><span class="plan-sub">מומלץ ${r.byDay[d].k}K</span></td>`;
+      }
+      totals[i] += r.byDay[d].k;
       const note = cur === null ? "" : cur === r.byDay[d].k ? ' <span class="plan-sub">✓</span>' : `<br><span class="plan-sub">מוגדר ${cur}K</span>`;
       return `<td><b>${r.byDay[d].k}K</b>${note}</td>`;
     }).join("");
@@ -2737,7 +2747,8 @@ function renderPlanActions(plan) {
   if (!ok.length) {
     status.textContent = "אין עדיין מספיק נתונים להמלצה. העלה דוחות עבר בכרטיס שמתחת.";
   } else {
-    const same = ok.filter((r) => plan.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k)).length;
+    const okAuto = ok.filter((r) => !r.t.manualTarget);
+    const same = okAuto.filter((r) => plan.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k)).length + (ok.length - okAuto.length);
     const any = ok.some((r) => plan.rd.some((d) => dayTargetK(r.t, d) !== null));
     status.textContent = same === ok.length
       ? `✓ היעדים באתר מעודכנים לפי הטבלה (${ok.length} מסופים).`
@@ -2871,7 +2882,8 @@ async function maybeAutoApplyPlan() {
 }
 
 async function writeDayTargets(build, doneMsg, quiet) {
-  const ok = lastPlan ? lastPlan.rows.filter((r) => r.enough) : [];
+  // מסוף עם יעד ידני (🔒) לא משתנה בהחלה ובעדכון האוטומטי
+  const ok = lastPlan ? lastPlan.rows.filter((r) => r.enough && !r.t.manualTarget) : [];
   if (!ok.length) return false;
   const batch = db.batch();
   ok.forEach((r) => {
