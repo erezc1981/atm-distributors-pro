@@ -2613,7 +2613,28 @@ function computePlan(days, terminals) {
       for (let k = 0; k < cover; k++) expected += wAvg[(r + k) % 7];
       byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety)) / 5000) * 5) };
     });
-    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level };
+    // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך ממה שנמשך בפועל ב-4 השבועות האחרונים
+    // באותו מספר ימים (אחוזון 90), כי הממוצע עוד לא הדביק את הקצב החדש
+    const ageDays = (Date.parse(lastDate) - Date.parse(first)) / 864e5;
+    let floored = false;
+    if (trend > 1 || ageDays < 120) {
+      const lastMs = Date.parse(lastDate + "T12:00:00");
+      rd.forEach((r) => {
+        const cover = byDay[r].cover;
+        const sums = [];
+        windowDates.filter((d) => d >= recentFrom && d >= first).forEach((d) => {
+          const span = Array.from({ length: cover }, (_, k) => localIsoDate(new Date(Date.parse(d + "T12:00:00") + k * 864e5)));
+          if (Date.parse(span[cover - 1] + "T12:00:00") > lastMs || span.some((x) => !days.has(x))) return;
+          sums.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0));
+        });
+        if (sums.length < 10) return;
+        sums.sort((a, b) => a - b);
+        const peak = sums[Math.min(sums.length - 1, Math.ceil(0.9 * sums.length) - 1)];
+        const k = Math.ceil(peak / 5000) * 5;
+        if (k > byDay[r].k) { byDay[r].k = k; floored = true; }
+      });
+    }
+    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level, floored, isNew: ageDays < 120 };
   });
 
   // מה שנלמד לכל הקו: משכורות, קצבאות, ימי השבוע
@@ -2679,7 +2700,7 @@ function renderPlan(plan) {
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
     return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%</span>${r.level !== null && r.level >= 1.15
-      ? `<br><span class="trend-chip trend-up-chip">▲ בעלייה +${Math.round((r.level - 1) * 100)}% בחודש האחרון · היעד הוגדל</span>`
+      ? `<br><span class="trend-chip trend-up-chip">▲ ${r.isNew ? "מסוף חדש, " : ""}בעלייה +${Math.round((r.level - 1) * 100)}% בחודש האחרון · היעד הוגדל</span>`
       : r.level !== null && r.level <= 0.85
         ? `<br><span class="trend-chip trend-down-chip">▼ בירידה ${Math.round((r.level - 1) * 100)}% בחודש האחרון</span>`
         : ""}</td>${cells}<td>${base}</td></tr>`;
