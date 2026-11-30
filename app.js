@@ -653,12 +653,15 @@ function renderTerminalCard(t, index) {
   const sectorClass = "sector-" + sector;
 
   const paperNeeded = Boolean(t.paperRollNeeded);
-  // תקינות מסוף: תקשורת אחרונה מעל 5 שעות, אין עסקאות עד 12:00 (כמו בהתראות הוואטסאפ)
+  // תקינות מסוף: תקשורת אחרונה מעל 5 שעות (רק 06:00-24:00), אין עסקאות עד 12:00 (כמו בהתראות הוואטסאפ)
   // במגזר חרדי: בשבת ובחג אין התראות תקינות, ואחריהם סופרים מסוף השבת/החג
   const lastComm = Number(t.lastCommAt) || 0;
   const harediRest = sector === "haredi" && isHarediRestNow();
-  const commFrom = sector === "haredi" ? Math.max(lastComm, lastRestEndMs()) : lastComm;
-  const noComm = !harediRest && lastComm > 0 && Date.now() - commFrom > 5 * 3600 * 1000;
+  // כמו בשרת: בין 00:00 ל-06:00 לא מסמנים "אין תקשורת"; ביום סופרים 5 שעות, אבל לא לפני 06:00 של היום
+  const nowD = new Date();
+  const dayStart = new Date(nowD.getFullYear(), nowD.getMonth(), nowD.getDate(), 6, 0, 0).getTime();
+  const commFrom = Math.max(sector === "haredi" ? Math.max(lastComm, lastRestEndMs()) : lastComm, dayStart);
+  const noComm = !harediRest && nowD.getHours() >= 6 && lastComm > 0 && Date.now() - commFrom > 5 * 3600 * 1000;
   const noActivity = !harediRest && new Date().getHours() >= 12 && txMidnight === 0;
   const hhmm = (ms) => new Date(ms).toLocaleString("he-IL", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const noteText = String(t.notes ?? "").trim();
@@ -958,11 +961,13 @@ window.toggleCompleted = async function (terminalId) {
   if (nextDone) {
     // רישום הטענה בהיסטוריה - עם הסכום שהוטען בפועל (ברירת מחדל: הסכום המחושב)
     const suggested = calcLoadAmountILS(t.balance, getEffectiveTargetK(t));
-    const input = prompt(`כמה הוטען במסוף ${t.name || terminalId}? (₪)`, suggested ? String(suggested) : "");
+    // מקלידים באלפים: 15 = 15,000 ₪ (אפשר גם 7.5). מספר מ-1,000 ומעלה נשמר כשקלים, כמו פעם
+    const input = prompt(`כמה הוטען במסוף ${t.name || terminalId}? (באלפים: 15 = 15,000 ₪)`, suggested ? String(suggested / 1000) : "");
     if (input === null) return;
-    const amount = Number(String(input).replace(/[,₪\s]/g, ""));
+    const typed = Number(String(input).replace(/[,₪kK\s]/g, ""));
+    const amount = typed > 0 && typed < 1000 ? typed * 1000 : typed;
     if (!Number.isFinite(amount) || amount < 0 || amount > 1000000) {
-      alert("יש להזין סכום תקין בשקלים");
+      alert("יש להזין סכום תקין באלפים, למשל 15 עבור 15,000 ₪");
       return;
     }
     const refillRef = distRef.collection("refills").doc();
