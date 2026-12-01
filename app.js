@@ -687,7 +687,14 @@ function renderTerminalCard(t, index) {
   const fillClass = !hasTarget ? "fill-none" : loadAmount > 0 ? "fill-need" : "fill-ok";
   const fillText = !hasTarget ? "יעד לא הוגדר" : loadAmount > 0 ? `למלא ${formatAmountK(loadAmount)}` : "תקין ✓";
   const moreOpen = openMoreIds.has(id);
-  const cls = [cardClasses, isAlert && !isHidden ? "alert" : "", moreOpen ? "show-more" : ""].filter(Boolean).join(" ");
+  // תקלה: אין תקשורת, או יתרה מתחת לסף ההתראה - הכרטיס אדום ומהבהב (גם בלי צורך בהטענה),
+  // עד שנפתחת קריאה לטכנאי; אז הוא נשאר אדום בלי הבהוב
+  const isFault = noComm || isAlert;
+  const techAt = Number(t.techCallAt) || 0;
+  const techOpen = techAt > 0;
+  const cls = [cardClasses, isAlert && !isHidden ? "alert" : "", isFault ? "fault" : "", isFault && !techOpen ? "fault-blink" : "",
+    moreOpen ? "show-more" : ""].filter(Boolean).join(" ");
+  const faultWhy = [noComm ? "אין תקשורת" : "", isAlert ? "יתרה מתחת לסף" : ""].filter(Boolean).join(" · ");
 
   return `
     <article class="${cls}" data-terminal-id="${safeIdAttr}">
@@ -711,8 +718,10 @@ function renderTerminalCard(t, index) {
         ${isHidden ? `<span class="chip chip-muted">מוסתר</span>` : ""}
         ${noComm && !isHidden ? `<span class="chip chip-offline" title="תקשורת אחרונה: ${hhmm(lastComm)}">📡 אין תקשורת מ-${hhmm(lastComm)}</span>` : ""}
         ${noActivity && !isHidden ? `<span class="chip chip-warn">💤 אין פעילות היום</span>` : ""}
+        ${techOpen ? `<button type="button" class="chip chip-tech" title="לחץ לסגירת הקריאה" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 קריאה לטכנאי פתוחה מ-${hhmm(techAt)}${t.techCallBy ? " · " + escapeHtml(t.techCallBy) : ""}</button>` : ""}
         <span class="chip chip-muted">${formatAmountILS(txMidnight)} עסקאות מחצות</span>
       </div>
+      ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span><button type="button" class="tech-btn" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 נפתחה קריאה לטכנאי</button></div>` : ""}
       ${noteText ? `<button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button>` : ""}
       <div class="tc-actions">
         <div class="tc-fill ${fillClass}">
@@ -724,6 +733,7 @@ function renderTerminalCard(t, index) {
       </div>
       <div class="tc-more">
         <button type="button" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 ${paperNeeded ? "בטל סימון נייר" : "נגמר נייר"}</button>
+        <button type="button" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "נפתחה קריאה לטכנאי"}</button>
         <button type="button" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${noteText ? "ערוך הערה" : "הוסף הערה"}</button>
         <button type="button" data-act="editLocation" data-id="${safeIdAttr}">📍 ${hasLocation(t) ? "עדכן מיקום" : "הוסף מיקום"}${t.photoAt ? " · 📷" : " / תמונה"}</button>
         <button type="button" class="owner-only" data-act="openEditTargetModal" data-id="${safeIdAttr}">🎯 יעד מילוי</button>
@@ -830,6 +840,24 @@ window.toggleTerminalSector = async function (terminalId) {
     .collection("terminals")
     .doc(String(terminalId))
     .set({ sector: nextSector }, { merge: true });
+};
+
+// קריאה לטכנאי: מסמנים שנפתחה (מתי ומי), וסוגרים כשהטכנאי טיפל
+window.toggleTechCall = async function (terminalId) {
+  if (!guardWrite()) return;
+  const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
+  if (!t) return;
+  const ref = db.collection("distributors").doc(dataUid).collection("terminals").doc(String(terminalId));
+  const open = Number(t.techCallAt) > 0;
+  if (open && !confirm(`לסגור את הקריאה לטכנאי של ${t.name || terminalId}? (הטכנאי טיפל)`)) return;
+  try {
+    await ref.set(open
+      ? { techCallAt: null, techCallBy: null }
+      : { techCallAt: Date.now(), techCallBy: String(workerName || "").slice(0, 60) }, { merge: true });
+    showToast(open ? "הקריאה לטכנאי נסגרה" : "🔧 סומן: נפתחה קריאה לטכנאי");
+  } catch (err) {
+    alert(errorHe(err, "השמירה נכשלה"));
+  }
 };
 
 window.togglePaperRoll = async function (terminalId) {
@@ -3235,7 +3263,7 @@ auth.onAuthStateChanged((user) => {
 });
   
 // לחיצות בכרטיסי המסופים (במקום onclick בתוך ה-HTML - מאפשר מדיניות אבטחת תוכן קשיחה)
-const CARD_ACTIONS = ["navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
+const CARD_ACTIONS = ["toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn || !CARD_ACTIONS.includes(btn.dataset.act)) return;
