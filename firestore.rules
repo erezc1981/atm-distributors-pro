@@ -83,6 +83,11 @@ service cloud.firestore {
       return request.resource.data.diff(resource.data).affectedKeys();
     }
 
+    function validTechCall(d) {
+      return (!('techCallAt' in changedKeys()) || d.techCallAt == null || d.techCallAt is int)
+        && (!('techCallBy' in changedKeys()) || d.techCallBy == null || (d.techCallBy is string && d.techCallBy.size() <= 60));
+    }
+
     function validNotes(d) {
       return !('notes' in changedKeys()) || (d.notes is string && d.notes.size() <= 500);
     }
@@ -168,7 +173,8 @@ service cloud.firestore {
             && changedKeys().hasOnly([
                  'sector', 'paperRollNeeded', 'threshold', 'notes', 'baseTargetK',
                  'refilled', 'lastRefilledAt', 'lastRefillId', 'hidden', 'order',
-                 'address', 'lat', 'lng', 'locationAt', 'photoAt', 'targetByDay', 'manualTarget'
+                 'address', 'lat', 'lng', 'locationAt', 'photoAt', 'targetByDay', 'manualTarget',
+                 'techCallAt', 'techCallBy'
                ])
             && validNotes(request.resource.data)
             && validLocation(request.resource.data)
@@ -178,6 +184,7 @@ service cloud.firestore {
                 || (request.resource.data.baseTargetK is number && request.resource.data.baseTargetK >= 0 && request.resource.data.baseTargetK <= 1000))
             && (!('sector' in changedKeys()) || request.resource.data.sector in ['jewish', 'haredi', 'arab', 'none', 'mixed'])
             && (!('manualTarget' in changedKeys()) || request.resource.data.manualTarget is bool)
+            && validTechCall(request.resource.data)
             && (!('targetByDay' in changedKeys()) || !('targetByDay' in request.resource.data)
                 || (request.resource.data.targetByDay is map && request.resource.data.targetByDay.size() <= 7
                     && request.resource.data.targetByDay.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6'])))
@@ -185,7 +192,8 @@ service cloud.firestore {
             && (!('order' in changedKeys()) || (request.resource.data.order is int && request.resource.data.order >= 0 && request.resource.data.order <= 10000)))
           || (isDriverOf(uid)
             && changedKeys().hasOnly(['paperRollNeeded', 'notes', 'refilled', 'lastRefilledAt', 'lastRefillId',
-                                      'address', 'lat', 'lng', 'locationAt', 'photoAt'])
+                                      'address', 'lat', 'lng', 'locationAt', 'photoAt', 'techCallAt', 'techCallBy'])
+            && validTechCall(request.resource.data)
             && validNotes(request.resource.data)
             && validLocation(request.resource.data)
             && (!('photoAt' in changedKeys()) || request.resource.data.photoAt == null || request.resource.data.photoAt is int))
