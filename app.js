@@ -44,7 +44,7 @@ const SITE_URL = "https://erezc1981.github.io/atm-distributors-pro/";
 })();
 let dataUid = null;      // של מי הנתונים שמוצגים: המפיץ עצמו, או המפיץ שהזמין את העובד
 let userRole = "owner";  // "owner" (מפיץ) או "driver" (עובד)
-let workerName = "";     // שם העובד המחובר (נרשם בכל הטענה); למפיץ - "המפיץ"
+let workerName = "";     // שם המחובר שנרשם בהטענות ובקריאות לטכנאי (עובד: מההזמנה; מפיץ: שם Google או תחילת האימייל)
 
 const AUTH_ERRORS_HE = {
   "auth/invalid-email": "כתובת האימייל לא תקינה.",
@@ -721,7 +721,7 @@ function renderTerminalCard(t, index) {
         ${techOpen ? `<button type="button" class="chip chip-tech" title="לחץ לסגירת הקריאה" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 קריאה לטכנאי פתוחה מ-${hhmm(techAt)}${t.techCallBy ? " · " + escapeHtml(t.techCallBy) : ""}</button>` : ""}
         <span class="chip chip-muted">${formatAmountILS(txMidnight)} עסקאות מחצות</span>
       </div>
-      ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span><button type="button" class="tech-btn" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 נפתחה קריאה לטכנאי</button></div>` : ""}
+      ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span><button type="button" class="tech-btn" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 פתיחת קריאה לטכנאי</button></div>` : ""}
       ${noteText ? `<button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button>` : ""}
       <div class="tc-actions">
         <div class="tc-fill ${fillClass}">
@@ -733,7 +733,7 @@ function renderTerminalCard(t, index) {
       </div>
       <div class="tc-more">
         <button type="button" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 ${paperNeeded ? "בטל סימון נייר" : "נגמר נייר"}</button>
-        <button type="button" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "נפתחה קריאה לטכנאי"}</button>
+        <button type="button" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "פתיחת קריאה לטכנאי"}</button>
         <button type="button" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${noteText ? "ערוך הערה" : "הוסף הערה"}</button>
         <button type="button" data-act="editLocation" data-id="${safeIdAttr}">📍 ${hasLocation(t) ? "עדכן מיקום" : "הוסף מיקום"}${t.photoAt ? " · 📷" : " / תמונה"}</button>
         <button type="button" class="owner-only" data-act="openEditTargetModal" data-id="${safeIdAttr}">🎯 יעד מילוי</button>
@@ -854,7 +854,7 @@ window.toggleTechCall = async function (terminalId) {
     await ref.set(open
       ? { techCallAt: null, techCallBy: null }
       : { techCallAt: Date.now(), techCallBy: String(workerName || "").slice(0, 60) }, { merge: true });
-    showToast(open ? "הקריאה לטכנאי נסגרה" : "🔧 סומן: נפתחה קריאה לטכנאי");
+    showToast(open ? "הקריאה לטכנאי נסגרה" : "🔧 נפתחה קריאה לטכנאי");
   } catch (err) {
     alert(errorHe(err, "השמירה נכשלה"));
   }
@@ -1819,7 +1819,9 @@ async function startSession(user) {
 
   userRole = r.role;
   dataUid = r.dataUid;
-  workerName = userRole === "driver" ? (r.name || user.email || "") : "המפיץ";
+  // שם שנרשם בהטענות ובקריאות לטכנאי: לעובד - השם שהמפיץ נתן לו בהזמנה; למפיץ - השם בחשבון Google, או החלק הראשון של האימייל
+  const ownerName = String(user.displayName || "").trim() || String(user.email || "").split("@")[0] || "המפיץ";
+  workerName = userRole === "driver" ? (r.name || user.email || "") : ownerName;
   document.body.classList.toggle("role-driver", userRole === "driver");
   if (userRole === "driver") {
     driverBanner.textContent = `👷 ${r.name ? r.name + " - " : ""}מחובר כעובד של ${r.distributorEmail || "המפיץ"}. אפשר לסמן הטענות, נייר והערות.`;
