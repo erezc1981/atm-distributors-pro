@@ -721,7 +721,7 @@ function renderTerminalCard(t, index) {
         ${techOpen ? `<button type="button" class="chip chip-tech" title="לחץ לסגירת הקריאה" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 קריאה לטכנאי פתוחה מ-${hhmm(techAt)}${t.techCallBy ? " · " + escapeHtml(t.techCallBy) : ""}</button>` : ""}
         <span class="chip chip-muted">${formatAmountILS(txMidnight)} עסקאות מחצות</span>
       </div>
-      ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span><button type="button" class="tech-btn" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 פתיחת קריאה לטכנאי</button></div>` : ""}
+      ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span></div>` : ""}
       ${noteText ? `<button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button>` : ""}
       <div class="tc-actions">
         <div class="tc-fill ${fillClass}">
@@ -733,7 +733,7 @@ function renderTerminalCard(t, index) {
       </div>
       <div class="tc-more">
         <button type="button" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 ${paperNeeded ? "בטל סימון נייר" : "נגמר נייר"}</button>
-        <button type="button" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "פתיחת קריאה לטכנאי"}</button>
+        <button type="button"${techOpen ? "" : ' class="tech-btn"'} data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "נפתחה קריאה לטכנאי"}</button>
         <button type="button" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${noteText ? "ערוך הערה" : "הוסף הערה"}</button>
         <button type="button" data-act="editLocation" data-id="${safeIdAttr}">📍 ${hasLocation(t) ? "עדכן מיקום" : "הוסף מיקום"}${t.photoAt ? " · 📷" : " / תמונה"}</button>
         <button type="button" class="owner-only" data-act="openEditTargetModal" data-id="${safeIdAttr}">🎯 יעד מילוי</button>
