@@ -304,7 +304,11 @@ function getEffectiveTargetK(t) {
   const perDay = dayTargetK(t, activeRules.refillDay);
   const baseK = perDay !== null ? perDay : Number(t.baseTargetK);
   const dayPct = manualExtraPct();
-  const periodPct = Number(ADJUSTMENTS.monthPeriod?.[activeRules.monthPeriod] ?? 0);
+  // תוספת משכורות/קצבאות: לפי ההיסטוריה של המסוף עצמו; אם אין לו מספיק נתונים - לפי כל הקו
+  const ownPeriodPct = t.periodPct && typeof t.periodPct === "object" ? Number(t.periodPct[activeRules.monthPeriod]) : NaN;
+  const periodPct = activeRules.monthPeriod !== "regular" && Number.isFinite(ownPeriodPct)
+    ? ownPeriodPct
+    : Number(ADJUSTMENTS.monthPeriod?.[activeRules.monthPeriod] ?? 0);
   const sector = getTerminalSector(t);
   const sectorPct = sector === "arab"
     ? Number(ADJUSTMENTS.arabMode?.[activeRules.arabMode] ?? 0)
@@ -2663,19 +2667,39 @@ function computePlan(days, terminals) {
       rd.forEach((r) => {
         const cover = byDay[r].cover;
         const sums = [];
-        windowDates.filter((d) => d >= recentFrom && d >= first).forEach((d) => {
+        // רק רצפים שמתחילים ביום הקו עצמו, ובלי ימי משכורות/קצבאות/חגים - אחרת התוספת שלהם נספרת פעמיים
+        windowDates.filter((d) => d >= recentFrom && d >= first && weekdayOf(d) === r).forEach((d) => {
           const span = Array.from({ length: cover }, (_, k) => localIsoDate(new Date(Date.parse(d + "T12:00:00") + k * 864e5)));
-          if (Date.parse(span[cover - 1] + "T12:00:00") > lastMs || span.some((x) => !days.has(x))) return;
+          if (Date.parse(span[cover - 1] + "T12:00:00") > lastMs || span.some((x) => !days.has(x) || isPlanSpecialDate(x))) return;
           sums.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0));
         });
-        if (sums.length < 10) return;
-        sums.sort((a, b) => a - b);
-        const peak = sums[Math.min(sums.length - 1, Math.ceil(0.9 * sums.length) - 1)];
+        if (sums.length < 2) return;
+        const peak = Math.max(...sums);
         const k = Math.ceil(peak / 5000) * 5;
         if (k > byDay[r].k) { byDay[r].k = k; floored = true; }
       });
     }
-    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level, floored, isNew: ageDays < 120 };
+    // משכורות/קצבאות של המסוף עצמו: בכל חודש (6 אחרונים) הממוצע בימים 8–12 / 26–29 מול הימים הרגילים של אותו חודש
+    const sinceMsT = Date.parse(lastDate) - 179 * 864e5;
+    const tm = {};
+    dates.filter((d) => Date.parse(d) >= sinceMsT && d >= first && !isHolidayish(d)).forEach((d) => {
+      const dom = Number(d.slice(8, 10));
+      const kind = dom >= 8 && dom <= 12 ? "sal" : dom >= 26 && dom <= 29 ? "alw" : "reg";
+      const b = tm[d.slice(0, 7)] = tm[d.slice(0, 7)] || { reg: [], sal: [], alw: [] };
+      b[kind].push((days.get(d)[tid] || {}).withdrawn || 0);
+    });
+    const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+    const pr = { sal: [], alw: [] };
+    Object.values(tm).forEach((b) => {
+      if (b.reg.length < 8) return;
+      const reg = avg(b.reg);
+      if (!(reg > 0)) return;
+      ["sal", "alw"].forEach((k) => { if (b[k].length >= 2) pr[k].push(avg(b[k]) / reg - 1); });
+    });
+    const periodPct = pr.sal.length >= 2 && pr.alw.length >= 2
+      ? { salaries: periodPctFromRatio(avg(pr.sal)), allowances: periodPctFromRatio(avg(pr.alw)) }
+      : null;
+    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level, floored, isNew: ageDays < 120, periodPct };
   });
 
   // מה שנלמד לכל הקו: משכורות, קצבאות, ימי השבוע
@@ -2744,7 +2768,7 @@ function renderPlan(plan) {
       return `<td><b>${r.byDay[d].k}K</b>${note}</td>`;
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
-    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%</span>${r.level !== null && r.level >= 1.15
+    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span>${r.level !== null && r.level >= 1.15
       ? `<br><span class="trend-chip trend-up-chip">▲ ${r.isNew ? "מסוף חדש, " : ""}בעלייה +${Math.round((r.level - 1) * 100)}% בחודש האחרון · היעד הוגדל</span>`
       : r.level !== null && r.level <= 0.85
         ? `<br><span class="trend-chip trend-down-chip">▼ בירידה ${Math.round((r.level - 1) * 100)}% בחודש האחרון</span>`
@@ -2754,7 +2778,7 @@ function renderPlan(plan) {
   const L = plan.learned;
   const learnedHtml = L ? `<div class="plan-learned">💡 מה עולה מהנתונים (${fmtD(plan.from)}–${fmtD(plan.to)}):
       ב-8–12 בחודש (משכורות) נמשך ${pct(L.salaries)} לעומת יום רגיל, וב-26–29 (קצבאות) ${pct(L.allowances)}${L.months ? ` (ממוצע של ${L.months} חודשים)` : ""}.
-      התוספת בחישוב: משכורות +${ADJUSTMENTS.monthPeriod.salaries}%, קצבאות +${ADJUSTMENTS.monthPeriod.allowances}%${periodPctSource === "learned" ? " - לפי הנתונים שלך ועוד 5% ביטחון." : " (ברירת מחדל)."}
+      התוספת בחישוב: משכורות +${ADJUSTMENTS.monthPeriod.salaries}%, קצבאות +${ADJUSTMENTS.monthPeriod.allowances}%${periodPctSource === "learned" ? " - ממוצע הקו לפי הנתונים שלך. מסוף שיש לו מספיק היסטוריה מקבל את האחוז שלו (מופיע בטבלה)." : " (ברירת מחדל)."}
       היום החזק בשבוע: ${DAYS[L.strongDay]}, החלש: ${DAYS[L.weakDay]}.</div>` : "";
   out.innerHTML = `
     <p class="rep-hint">היעד = כמה כסף צריך להיות במסוף אחרי הביקור, עד הביקור הבא. ✓ = כבר מוגדר באתר.</p>
@@ -2763,7 +2787,7 @@ function renderPlan(plan) {
     </table></div>
     <details class="plan-learned-box">
       <summary>איך זה מחושב, ומה עולה מהנתונים</summary>
-      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. מסוף שב-4 השבועות האחרונים נמשך בו 15% ומעלה יותר מהממוצע מקבל צפי לפי הרמה החדשה (▲). על זה מתווספות בחישוב ההתאמות של משכורות, קצבאות וחגים.</p>
+      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. מסוף שב-4 השבועות האחרונים נמשך בו 15% ומעלה יותר מהממוצע מקבל צפי לפי הרמה החדשה (▲). על זה מתווספות בחישוב ההתאמות של משכורות וקצבאות (לפי המסוף עצמו) וחגים.</p>
       ${learnedHtml}
     </details>`;
   renderPlanActions(plan);
@@ -2841,10 +2865,13 @@ async function loadPlan(force) {
 const DEFAULT_PERIOD_PCT = { salaries: 15, allowances: 15 };
 let periodPctSource = "default";
 
-// מה שנמדד + 5% ביטחון, מעוגל למעלה ל-5%, בין 5% ל-100%
-function learnedPct(v) {
+// מה שנמדד, מעוגל ל-5% הקרובים, בין 0% ל-100% (בלי ביטחון נוסף - ביעד הבסיס כבר יש מקדם ביטחון)
+function periodPctFromRatio(v) {
   if (v === null || v === undefined || !Number.isFinite(v)) return null;
-  return Math.min(100, Math.max(5, Math.ceil((v * 100 + 5) / 5) * 5));
+  return Math.min(100, Math.max(0, Math.round((v * 100) / 5) * 5));
+}
+function learnedPct(v) {
+  return periodPctFromRatio(v);
 }
 
 function applyPeriodPct(p, source) {
@@ -2879,6 +2906,7 @@ async function syncPeriodPct(learned) {
 
 // ---------- עדכון אוטומטי של היעדים לפי יום (פעם בשבוע) ----------
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
+const PLAN_CALC_VERSION = 2; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
@@ -2897,7 +2925,9 @@ async function savePlanAuto(enabled) {
 async function maybeAutoApplyPlan() {
   if (planAutoTried || !routeLoaded || !currentTerminals.length) return;
   if (!canImportHistory() || !subscriptionValid || !planAuto || !planAuto.enabled) return;
-  if (Date.now() - Number(planAuto.at || 0) < PLAN_AUTO_EVERY_MS) return;
+  let calcV = 0;
+  try { calcV = Number(localStorage.getItem("planCalcV:" + dataUid)) || 0; } catch (e) { /* בלי אחסון - לפי הזמן בלבד */ }
+  if (calcV === PLAN_CALC_VERSION && Date.now() - Number(planAuto.at || 0) < PLAN_AUTO_EVERY_MS) return;
   planAutoTried = true;
   try {
     const days = await loadHistoryDays(true);
@@ -2910,7 +2940,10 @@ async function maybeAutoApplyPlan() {
       plan.rd.forEach((d) => { map[String(d)] = r.byDay[d].k; });
       return map;
     }, (n) => `🔄 היעדים לפי יום עודכנו אוטומטית לפי הנתונים האחרונים (${n} מסופים)`, true);
-    if (done) await savePlanAuto(true);
+    if (done) {
+      await savePlanAuto(true);
+      try { localStorage.setItem("planCalcV:" + dataUid, String(PLAN_CALC_VERSION)); } catch (e) { /* לא חובה */ }
+    }
   } catch (err) {
     console.warn("plan auto apply:", err && err.code);
   }
@@ -2920,13 +2953,28 @@ async function writeDayTargets(build, doneMsg, quiet) {
   // מסוף עם יעד ידני (🔒) לא משתנה בהחלה ובעדכון האוטומטי
   const ok = lastPlan ? lastPlan.rows.filter((r) => r.enough && !r.t.manualTarget) : [];
   if (!ok.length) return false;
-  const batch = db.batch();
-  ok.forEach((r) => {
-    batch.update(db.collection("distributors").doc(dataUid).collection("terminals").doc(String(r.t.id)),
-      { targetByDay: build(r) });
-  });
+  // יחד עם היעדים נשמרת גם תוספת המשכורות/קצבאות של המסוף עצמו. אם חוקי Firestore עוד לא מאפשרים
+  // את השדה הזה - שומרים רק את היעדים, והחישוב משתמש בינתיים באחוז של כל הקו
+  const commit = (withPct) => {
+    const batch = db.batch();
+    ok.forEach((r) => {
+      const map = build(r);
+      const data = { targetByDay: map };
+      if (withPct) {
+        const clearing = Boolean(map && typeof map.isEqual === "function"); // ביטול היעדים (FieldValue.delete)
+        data.periodPct = !clearing && r.periodPct ? r.periodPct : firebase.firestore.FieldValue.delete();
+      }
+      batch.update(db.collection("distributors").doc(dataUid).collection("terminals").doc(String(r.t.id)), data);
+    });
+    return batch.commit();
+  };
   try {
-    await batch.commit();
+    try {
+      await commit(true);
+    } catch (err) {
+      if (!err || err.code !== "permission-denied") throw err;
+      await commit(false);
+    }
     showToast(doneMsg(ok.length));
     return true;
   } catch (err) {

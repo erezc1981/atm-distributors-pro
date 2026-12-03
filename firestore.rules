@@ -174,7 +174,7 @@ service cloud.firestore {
                  'sector', 'paperRollNeeded', 'threshold', 'notes', 'baseTargetK',
                  'refilled', 'lastRefilledAt', 'lastRefillId', 'hidden', 'order',
                  'address', 'lat', 'lng', 'locationAt', 'photoAt', 'targetByDay', 'manualTarget',
-                 'techCallAt', 'techCallBy'
+                 'techCallAt', 'techCallBy', 'periodPct'
                ])
             && validNotes(request.resource.data)
             && validLocation(request.resource.data)
@@ -185,6 +185,11 @@ service cloud.firestore {
             && (!('sector' in changedKeys()) || request.resource.data.sector in ['jewish', 'haredi', 'arab', 'none', 'mixed'])
             && (!('manualTarget' in changedKeys()) || request.resource.data.manualTarget is bool)
             && validTechCall(request.resource.data)
+            && (!('periodPct' in changedKeys()) || !('periodPct' in request.resource.data)
+                || (request.resource.data.periodPct is map
+                    && request.resource.data.periodPct.keys().hasOnly(['salaries', 'allowances'])
+                    && request.resource.data.periodPct.salaries is number && request.resource.data.periodPct.salaries >= 0 && request.resource.data.periodPct.salaries <= 100
+                    && request.resource.data.periodPct.allowances is number && request.resource.data.periodPct.allowances >= 0 && request.resource.data.periodPct.allowances <= 100))
             && (!('targetByDay' in changedKeys()) || !('targetByDay' in request.resource.data)
                 || (request.resource.data.targetByDay is map && request.resource.data.targetByDay.size() <= 7
                     && request.resource.data.targetByDay.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6'])))
