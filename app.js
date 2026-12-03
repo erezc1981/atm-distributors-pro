@@ -306,9 +306,11 @@ function getEffectiveTargetK(t) {
   const dayPct = manualExtraPct();
   // תוספת משכורות/קצבאות: לפי ההיסטוריה של המסוף עצמו; אם אין לו מספיק נתונים - לפי כל הקו
   const ownPeriodPct = t.periodPct && typeof t.periodPct === "object" ? Number(t.periodPct[activeRules.monthPeriod]) : NaN;
-  const periodPct = activeRules.monthPeriod !== "regular" && Number.isFinite(ownPeriodPct)
+  const fullPeriodPct = activeRules.monthPeriod !== "regular" && Number.isFinite(ownPeriodPct)
     ? ownPeriodPct
     : Number(ADJUSTMENTS.monthPeriod?.[activeRules.monthPeriod] ?? 0);
+  // התוספת חלה רק על הימים מהביקור ועד הביקור הבא שנופלים בתקופה (ביקור ב-12 לחודש: רק יום אחד מתוך 3)
+  const periodPct = fullPeriodPct * periodShareOfSpan(activeRules.monthPeriod, Number(activeRules.refillDay));
   const sector = getTerminalSector(t);
   const sectorPct = sector === "arab"
     ? Number(ADJUSTMENTS.arabMode?.[activeRules.arabMode] ?? 0)
@@ -321,6 +323,26 @@ function getEffectiveTargetK(t) {
 
   const totalFactor = (1 + dayPct / 100) * (1 + periodPct / 100) * (1 + sectorPct / 100) * (1 + crossPct / 100) * mixedFactor;
   return Math.max(0, Math.round(baseK * totalFactor));
+}
+
+// איזה חלק מהימים שהביקור מכסה (עד הביקור הבא) נופל בימי המשכורות (8–12) או הקצבאות (26–29)
+function periodShareOfSpan(period, dayIdx) {
+  if (period !== "salaries" && period !== "allowances") return 0;
+  if (!Number.isInteger(dayIdx) || dayIdx < 0 || dayIdx > 6) return 1;
+  const rd = [...new Set(routeDays)];
+  const cover = rd.length ? nextRouteGap(dayIdx, rd) : 1;
+  const start = visitDateFor(dayIdx);
+  const inPeriod = (d) => {
+    const dom = d.getDate();
+    return period === "salaries" ? dom >= 8 && dom <= 12 : dom >= 26 && dom <= 29;
+  };
+  let n = 0;
+  for (let k = 0; k < cover; k++) {
+    const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + k, 12);
+    if (inPeriod(d)) n += 1;
+  }
+  // נבחר ידנית בתאריך שלא בתקופה (למשל לבדיקה): כאילו הביקור עצמו ביום של התקופה
+  return Math.max(1, n) / cover;
 }
 
 const SMALL_SHORTFALL_ILS = 2000;
