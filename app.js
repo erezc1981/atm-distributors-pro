@@ -359,11 +359,13 @@ function periodShareOfSpan(period, dayIdx) {
     if (inPeriod(d)) n += 1;
     if (d.getDate() === 10) hasPayday = true;
   }
+  // נבחר ידנית בתאריך שאין בו אף יום מהתקופה (למשל לבדיקה): מחשבים כמו ביקור מלא בתקופה -
+  // משכורות כמו סופ"ש שכולל את ה-10 לחודש, קצבאות כמו כל הימים בתקופה
+  if (n === 0) return 1;
   // משכורות: התוספת המלאה רק כשה-10 לחודש נופל בימים שהביקור מכסה (למשל ביקור בחמישי וה-10 בסופ"ש).
   // אחרת - כמו יום משכורות אחד בלבד
   if (period === "salaries") return hasPayday ? 1 : 1 / cover;
-  // נבחר ידנית בתאריך שלא בתקופה (למשל לבדיקה): כאילו הביקור עצמו ביום של התקופה
-  return Math.max(1, n) / cover;
+  return n / cover;
 }
 
 const SMALL_SHORTFALL_ILS = 2000;
