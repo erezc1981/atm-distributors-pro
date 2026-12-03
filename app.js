@@ -337,10 +337,15 @@ function periodShareOfSpan(period, dayIdx) {
     return period === "salaries" ? dom >= 8 && dom <= 12 : dom >= 26 && dom <= 29;
   };
   let n = 0;
+  let hasPayday = false;
   for (let k = 0; k < cover; k++) {
     const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + k, 12);
     if (inPeriod(d)) n += 1;
+    if (d.getDate() === 10) hasPayday = true;
   }
+  // משכורות: התוספת המלאה רק כשה-10 לחודש נופל בימים שהביקור מכסה (למשל ביקור בחמישי וה-10 בסופ"ש).
+  // אחרת - כמו יום משכורות אחד בלבד
+  if (period === "salaries") return hasPayday ? 1 : 1 / cover;
   // נבחר ידנית בתאריך שלא בתקופה (למשל לבדיקה): כאילו הביקור עצמו ביום של התקופה
   return Math.max(1, n) / cover;
 }
