@@ -284,10 +284,18 @@ function getTerminalSector(t) {
 function dayTargetK(t, dayIdx) {
   const map = t && t.targetByDay;
   if (!map || typeof map !== "object") return null;
-  const raw = map[String(dayIdx)];
+  let raw = map[String(dayIdx)];
+  if (raw && typeof raw === "object") raw = raw.k; // { k, capSal } מהתכנון
   if (raw === null || raw === undefined || raw === "") return null;
   const num = Number(raw);
   return Number.isFinite(num) && num >= 0 ? num : null;
+}
+
+// תקרה לימי משכורות (באלפים): השיא שנמשך בפועל בביקור כזה בחצי השנה האחרונה + 10%
+function dayCapSalK(t, dayIdx) {
+  const raw = t && t.targetByDay && t.targetByDay[String(dayIdx)];
+  const cap = raw && typeof raw === "object" ? Number(raw.capSal) : NaN;
+  return Number.isFinite(cap) && cap > 0 ? cap : null;
 }
 
 function hasConfiguredTargetK(t) {
@@ -322,7 +330,15 @@ function getEffectiveTargetK(t) {
   const mixedFactor = sector === "mixed" ? 1 + Number(ADJUSTMENTS.mixedMode?.[activeRules.mixedMode] ?? 0) / 100 : 1;
 
   const totalFactor = (1 + dayPct / 100) * (1 + periodPct / 100) * (1 + sectorPct / 100) * (1 + crossPct / 100) * mixedFactor;
-  return Math.max(0, Math.round(baseK * totalFactor));
+  let result = Math.max(0, Math.round(baseK * totalFactor));
+  // ימי משכורות בלי חג: לא יותר מהשיא שהיה בפועל + 10%, ולא פחות מהיעד הרגיל של אותו יום
+  const noHoliday = [activeRules.jewishMode, activeRules.arabMode, activeRules.mixedMode].every((m) => !m || m === "regular");
+  const cap = perDay !== null && !t.manualTarget && activeRules.monthPeriod === "salaries" && noHoliday ? dayCapSalK(t, activeRules.refillDay) : null;
+  if (cap !== null) {
+    const regular = Math.round(baseK * (1 + dayPct / 100));
+    result = Math.max(regular, Math.min(result, cap));
+  }
+  return result;
 }
 
 // איזה חלק מהימים שהביקור מכסה (עד הביקור הבא) נופל בימי המשכורות (8–12) או הקצבאות (26–29)
@@ -2687,6 +2703,19 @@ function computePlan(days, terminals) {
     });
     // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך ממה שנמשך בפועל ב-4 השבועות האחרונים
     // באותו מספר ימים (אחוזון 90), כי הממוצע עוד לא הדביק את הקצב החדש
+    // תקרה לימי משכורות: השיא בפועל בביקור מאותו יום שנגע בימי 8-12 (בלי חגים), חצי שנה אחורה, + 10%
+    const capFrom = localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - 181 * 864e5));
+    rd.forEach((r) => {
+      const cover = byDay[r].cover;
+      const sal = [];
+      dates.filter((d) => d >= capFrom && d >= first && weekdayOf(d) === r).forEach((d) => {
+        const span = Array.from({ length: cover }, (_, k) => localIsoDate(new Date(Date.parse(d + "T12:00:00") + k * 864e5)));
+        if (span[cover - 1] > lastDate || span.some((x) => !days.has(x) || isHolidayish(x))) return;
+        if (!span.some((x) => { const n = Number(x.slice(8, 10)); return n >= 8 && n <= 12; })) return;
+        sal.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0));
+      });
+      if (sal.length >= 3) byDay[r].capSal = Math.max(5, Math.ceil((Math.max(...sal) * 1.1) / 5000) * 5);
+    });
     const ageDays = (Date.parse(lastDate) - Date.parse(first)) / 864e5;
     let floored = false;
     if (trend > 1 || ageDays < 120) {
@@ -2792,7 +2821,7 @@ function renderPlan(plan) {
       }
       totals[i] += r.byDay[d].k;
       const note = cur === null ? "" : cur === r.byDay[d].k ? ' <span class="plan-sub">✓</span>' : `<br><span class="plan-sub">מוגדר ${cur}K</span>`;
-      return `<td><b>${r.byDay[d].k}K</b>${note}</td>`;
+      return `<td><b>${r.byDay[d].k}K</b>${note}${r.byDay[d].capSal ? `<br><span class="plan-sub">במשכורות עד ${r.byDay[d].capSal}K</span>` : ""}</td>`;
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
     return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span>${r.level !== null && r.level >= 1.15
@@ -2834,7 +2863,7 @@ function renderPlanActions(plan) {
     status.textContent = "אין עדיין מספיק נתונים להמלצה. העלה דוחות עבר בכרטיס שמתחת.";
   } else {
     const okAuto = ok.filter((r) => !r.t.manualTarget);
-    const same = okAuto.filter((r) => plan.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k)).length + (ok.length - okAuto.length);
+    const same = okAuto.filter((r) => plan.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k && dayCapSalK(r.t, d) === (r.byDay[d].capSal || null))).length + (ok.length - okAuto.length);
     const any = ok.some((r) => plan.rd.some((d) => dayTargetK(r.t, d) !== null));
     status.textContent = same === ok.length
       ? `✓ היעדים באתר מעודכנים לפי הטבלה (${ok.length} מסופים).`
@@ -2933,7 +2962,7 @@ async function syncPeriodPct(learned) {
 
 // ---------- עדכון אוטומטי של היעדים לפי יום (פעם בשבוע) ----------
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 2; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 3; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
@@ -2964,7 +2993,7 @@ async function maybeAutoApplyPlan() {
     await syncPeriodPct(plan.learned);
     const done = await writeDayTargets((r) => {
       const map = {};
-      plan.rd.forEach((d) => { map[String(d)] = r.byDay[d].k; });
+      plan.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
       return map;
     }, (n) => `🔄 היעדים לפי יום עודכנו אוטומטית לפי הנתונים האחרונים (${n} מסופים)`, true);
     if (done) {
@@ -3016,7 +3045,7 @@ async function applyPlanTargets() {
   if (!confirm("לקבוע לכל מסוף יעד מילוי לפי יום הביקור, לפי הטבלה? היעד הכללי נשאר לימים שאין להם יעד.")) return;
   const done = await writeDayTargets((r) => {
     const map = {};
-    lastPlan.rd.forEach((d) => { map[String(d)] = r.byDay[d].k; });
+    lastPlan.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
     return map;
   }, (n) => `נקבעו יעדים לפי יום ל-${n} מסופים. מעכשיו הם יתעדכנו אוטומטית פעם בשבוע.`);
   if (done) await savePlanAuto(true);
