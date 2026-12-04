@@ -2652,65 +2652,78 @@ async function loadTrends() {
   const out = document.getElementById("trendsOutput");
   if (!dataUid) return;
   out.textContent = "טוען...";
-  const since = new Date();
-  since.setDate(since.getDate() - 28);
-  let days;
+  // מגמה: החודש האחרון מול 3 החודשים שלפניו (היסטוריה שהועלתה + מה שהסנכרון אוסף).
+  // ימים בלי משיכות בכלל ביום שבו המסוף בדרך כלל עובד (תקלה / אין תקשורת) לא נכנסים לממוצע,
+  // כדי שיומיים של תקלה לא יראו כמו ירידה
+  let daysMap;
   try {
-    const snap = await db.collection("distributors").doc(dataUid).collection("daily")
-      .where("date", ">=", localIsoDate(since)).orderBy("date").get();
-    days = snap.docs.map((d) => d.data());
+    daysMap = await loadHistoryDays(false);
   } catch (err) {
     out.textContent = errorHe(err, "טעינת המגמות נכשלה");
     return;
   }
   const today = localIsoDate(new Date());
-  const full = days.filter((d) => d.date < today); // רק ימים שהסתיימו
-  if (full.length < 3) {
-    out.innerHTML = `⏳ נאספים נתונים (${full.length} ${full.length === 1 ? "יום" : "ימים"} שלמים עד עכשיו).
-      תחזית צריכה ויעד מומלץ יופיעו אחרי 3 ימים, והשוואת מגמה (עלייה/ירידה) אחרי שבועיים.`;
+  const dates = [...daysMap.keys()].filter((d) => d < today).sort();
+  if (dates.length < 3) {
+    out.innerHTML = `⏳ נאספים נתונים (${dates.length} ${dates.length === 1 ? "יום" : "ימים"} שלמים עד עכשיו).
+      תחזית צריכה ויעד מומלץ יופיעו אחרי 3 ימים, והשוואת מגמה (עלייה/ירידה) אחרי שיהיו גם החודש האחרון וגם חודשים קודמים.`;
     lastTrends = [];
     return;
   }
-  const last = full.slice(-7);
-  const prev = full.slice(-14, -7);
-  const avg = (arr, tid, field) => arr.length
-    ? arr.reduce((s, d) => s + Number(((d.terminals || {})[tid] || {})[field] || 0), 0) / arr.length
-    : 0;
+  const lastDate = dates[dates.length - 1];
+  const back = (n) => localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - n * 864e5));
+  const recentFrom = back(29);   // 30 הימים האחרונים
+  const baseFrom = back(119);    // 90 הימים שלפניהם
+  const shortFrom = back(13);    // לצפי "יספיק לעוד" - שבועיים אחרונים
+  const weekdayOf = (iso) => new Date(iso + "T12:00:00").getDay();
   const cover = coverDaysForNextVisit();
-  const visible = currentTerminals;
+  const val = (d, tid, f) => Number(((daysMap.get(d) || {})[tid] || {})[f] || 0);
+  let anyCompare = false;
 
-  lastTrends = visible.map((t) => {
+  lastTrends = currentTerminals.map((t) => {
     const tid = String(t.id);
-    const curW = avg(last, tid, "withdrawn");
-    const prevW = avg(prev, tid, "withdrawn");
-    const curTx = avg(last, tid, "tx");
-    const prevTx = avg(prev, tid, "tx");
-    const trend = trendOf(curW, prev.length >= 3 ? prevW : 0);
-    const txTrend = trendOf(curTx, prev.length >= 3 ? prevTx : 0);
+    const mine = dates.filter((d) => d >= baseFrom && (daysMap.get(d) || {})[tid]);
+    const first = mine[0];
+    const span = first ? dates.filter((d) => d >= first && d >= baseFrom) : [];
+    // יום תקלה: 0 משיכות ביום בשבוע שבו המסוף בדרך כלל עובד
+    const byW = Array.from({ length: 7 }, () => []);
+    span.forEach((d) => byW[weekdayOf(d)].push(val(d, tid, "withdrawn")));
+    const med = byW.map((a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; });
+    const good = span.filter((d) => !(val(d, tid, "withdrawn") === 0 && med[weekdayOf(d)] > 0));
+    const avgOf = (arr, f) => (arr.length ? arr.reduce((s, d) => s + val(d, tid, f), 0) / arr.length : 0);
+    const recent = good.filter((d) => d >= recentFrom);
+    const base = good.filter((d) => d < recentFrom);
+    const short = good.filter((d) => d >= shortFrom);
+    const compare = recent.length >= 10 && base.length >= 20;
+    if (compare) anyCompare = true;
+    const curW = avgOf(short.length ? short : recent, "withdrawn");
+    const curTx = avgOf(short.length ? short : recent, "tx");
+    const trend = trendOf(avgOf(recent, "withdrawn"), compare ? avgOf(base, "withdrawn") : 0);
+    const txTrend = trendOf(avgOf(recent, "tx"), compare ? avgOf(base, "tx") : 0);
+    const outage = span.length - good.length;
     const balance = Number(t.balance || 0);
     const daysLeft = curW > 0 ? balance / curW : null;
     const recK = curW > 0 ? Math.max(5, Math.ceil((curW * cover * 1.15) / 5000) * 5) : null;
-    return { t, curW, curTx, trend, txTrend, daysLeft, recK };
+    return { t, curW, curTx, trend, txTrend, daysLeft, recK, outage, compare };
   }).sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
 
   const up = lastTrends.filter((x) => x.trend.key === "up").length;
   const down = lastTrends.filter((x) => x.trend.key === "down").length;
   const flat = lastTrends.filter((x) => x.trend.key === "flat").length;
-  const hasCompare = prev.length >= 3;
   const rows = lastTrends.map((x) => {
     const dk = dayTargetK(x.t, activeRules.refillDay);
     const current = dk !== null ? `${dk}K` : hasConfiguredTargetK(x.t) ? `${Number(x.t.baseTargetK)}K` : "לא הוגדר";
     const left = x.daysLeft === null ? "אין משיכות" : x.daysLeft < 1 ? "⚠️ לא יספיק ליום שלם" : `יספיק לעוד ~${x.daysLeft.toFixed(1)} ימים`;
     return `<div class="trend-row trend-${x.trend.key}">
-      <div class="trend-top"><b>${escapeHtml(x.t.name || x.t.id)}</b>${hasCompare ? `<span class="trend-badge">${x.trend.label}</span>` : ""}</div>
-      <div class="trend-meta">משיכות ₪${formatAmountILS(Math.round(x.curW))} ליום · ${Math.round(x.curTx)} עסקאות ליום${hasCompare && x.txTrend.pct !== null ? ` (${x.txTrend.label})` : ""} · ${left}</div>
+      <div class="trend-top"><b>${escapeHtml(x.t.name || x.t.id)}</b>${x.compare ? `<span class="trend-badge">${x.trend.label}</span>` : `<span class="trend-badge">חדש - אין עדיין השוואה</span>`}</div>
+      <div class="trend-meta">משיכות ₪${formatAmountILS(Math.round(x.curW))} ליום · ${Math.round(x.curTx)} עסקאות ליום${x.compare && x.txTrend.pct !== null ? ` (${x.txTrend.label})` : ""} · ${left}${x.outage ? ` · ${x.outage} ימי תקלה לא נספרו` : ""}</div>
       ${x.recK ? `<div class="trend-rec">🎯 יעד מומלץ לביקור הבא: <b>${x.recK}K</b> <span>(מוגדר: ${current} · מכסה ${cover} ימים + 15% ביטחון)</span></div>` : ""}
     </div>`;
   }).join("");
   out.innerHTML = `
-    <div class="trend-summary">${hasCompare
+    <div class="trend-summary">${anyCompare
       ? `<span class="chip trend-up-chip">▲ ${up} בעלייה</span><span class="chip trend-down-chip">▼ ${down} בירידה</span><span class="chip">● ${flat} יציבים</span>`
-      : `<span class="chip">השוואת מגמה תופיע אחרי שבועיים של נתונים (${full.length} ימים כרגע)</span>`}</div>
+      : `<span class="chip">השוואת מגמה תופיע כשיהיו נתונים גם על החודש האחרון וגם על 3 החודשים שלפניו</span>`}</div>
     ${rows}`;
 }
 
@@ -2817,13 +2830,19 @@ function computePlan(days, terminals) {
     const baseAvg = sums.map((s, i) => (counts[i] >= 3 ? s / counts[i] : overall));
     // מסוף בעלייה: אם ב-4 השבועות האחרונים הממוצע גבוה ב-15% ומעלה מ-13 השבועות - הצפי עולה לרמה החדשה (רק כלפי מעלה)
     const recentFrom = localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - 27 * 864e5));
-    const recent = windowDates.filter((d) => d >= recentFrom && d >= first && !isPlanSpecialDate(d))
-      .map((d) => (days.get(d)[tid] || {}).withdrawn || 0);
+    // ימי תקלה (0 משיכות ביום שבו המסוף בדרך כלל עובד) לא נכנסים - אחרת יומיים בלי תקשורת נראים כמו ירידה
+    const goodDay = (d) => d >= first && !isPlanSpecialDate(d);
+    const valW = (d) => ({ v: (days.get(d)[tid] || {}).withdrawn || 0, w: weekdayOf(d) });
+    const notOutage = (x) => !(x.v === 0 && baseAvg[x.w] >= overall * 0.3);
+    const recent = windowDates.filter((d) => d >= recentFrom && goodDay(d)).map(valW).filter(notOutage).map((x) => x.v);
+    const before = windowDates.filter((d) => d < recentFrom && goodDay(d)).map(valW).filter(notOutage).map((x) => x.v);
+    const mean = (a) => a.reduce((x, y) => x + y, 0) / a.length;
     let trend = 1;
-    let level = null; // החודש האחרון מול 13 השבועות (גם ירידה, לתצוגה בלבד)
+    let level = null; // לתצוגה: החודש האחרון מול החודשים שלפניו (בלי ימי תקלה)
     if (recent.length >= 10 && overall > 0) {
-      level = recent.reduce((a, b) => a + b, 0) / recent.length / overall;
-      if (level >= 1.15) trend = level;
+      const rAvg = mean(recent);
+      level = before.length >= 20 && mean(before) > 0 ? rAvg / mean(before) : rAvg / overall;
+      if (rAvg / overall >= 1.15) trend = rAvg / overall; // הגדלת היעד - מול הממוצע שעליו הוא מחושב
     }
     const wAvg = baseAvg.map((v) => v * trend);
     const spanExpected = (r) => {
@@ -2981,7 +3000,7 @@ function renderPlan(plan) {
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
     return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span>${r.level !== null && r.level >= 1.15
-      ? `<br><span class="trend-chip trend-up-chip">▲ ${r.isNew ? "מסוף חדש, " : ""}בעלייה +${Math.round((r.level - 1) * 100)}% בחודש האחרון · היעד הוגדל</span>`
+      ? `<br><span class="trend-chip trend-up-chip">▲ ${r.isNew ? "מסוף חדש, " : ""}בעלייה +${Math.round((r.level - 1) * 100)}% בחודש האחרון${r.trend > 1 || r.floored ? " · היעד הוגדל" : ""}</span>`
       : r.level !== null && r.level <= 0.85
         ? `<br><span class="trend-chip trend-down-chip">▼ בירידה ${Math.round((r.level - 1) * 100)}% בחודש האחרון</span>`
         : ""}</td>${cells}<td>${base}</td></tr>`;
