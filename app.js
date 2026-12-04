@@ -275,6 +275,24 @@ function getTerminalThreshold(t) {
   return Number.isFinite(parsed) && parsed >= 0 ? parsed : 3000;
 }
 
+// ימי ביקור במסוף: מה שנקבע לו בתפריט ⋯, ואם לא נקבע - ימי הקו הרגילים
+function hasOwnVisitDays(t) {
+  return Boolean(t && Array.isArray(t.visitDays) && t.visitDays.length);
+}
+function terminalDays(t) {
+  const own = hasOwnVisitDays(t) ? t.visitDays.map(Number).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6) : [];
+  return [...new Set(own.length ? own : routeDays)].sort((a, b) => a - b);
+}
+function isOnRouteToday(t) {
+  return terminalDays(t).includes(Number(activeRules.refillDay));
+}
+function nextVisitDayFor(t) {
+  const days = terminalDays(t);
+  const from = Number(activeRules.refillDay);
+  for (let i = 1; i <= 7; i++) if (days.includes((from + i) % 7)) return (from + i) % 7;
+  return from;
+}
+
 function getTerminalSector(t) {
   if (t.sector === "arab") return "arab";
   if (t.sector === "haredi") return "haredi";
@@ -321,7 +339,7 @@ function getEffectiveTargetK(t) {
     ? ownPeriodPct
     : Number(ADJUSTMENTS.monthPeriod?.[activeRules.monthPeriod] ?? 0);
   // התוספת חלה רק על הימים מהביקור ועד הביקור הבא שנופלים בתקופה (ביקור ב-12 לחודש: רק יום אחד מתוך 3)
-  const periodPct = fullPeriodPct * periodShareOfSpan(activeRules.monthPeriod, Number(activeRules.refillDay));
+  const periodPct = fullPeriodPct * periodShareOfSpan(activeRules.monthPeriod, Number(activeRules.refillDay), terminalDays(t));
   const sector = getTerminalSector(t);
   const sectorPct = sector === "arab"
     ? Number(ADJUSTMENTS.arabMode?.[activeRules.arabMode] ?? 0)
@@ -345,10 +363,10 @@ function getEffectiveTargetK(t) {
 }
 
 // איזה חלק מהימים שהביקור מכסה (עד הביקור הבא) נופל בימי המשכורות (8–12) או הקצבאות (26–29)
-function periodShareOfSpan(period, dayIdx) {
+function periodShareOfSpan(period, dayIdx, daysList) {
   if (period !== "salaries" && period !== "allowances") return 0;
   if (!Number.isInteger(dayIdx) || dayIdx < 0 || dayIdx > 6) return 1;
-  const rd = [...new Set(routeDays)];
+  const rd = [...new Set(daysList && daysList.length ? daysList : routeDays)];
   const cover = rd.length ? nextRouteGap(dayIdx, rd) : 1;
   const start = visitDateFor(dayIdx);
   const inPeriod = (d) => {
@@ -697,7 +715,8 @@ function renderTerminalCard(t, index) {
   const rawBalance = Number(t.balance ?? 0);
   const balanceFormatted = formatAmountILS(rawBalance);
   const txMidnight = getTerminalTxMidnight(t);
-  const loadAmount = hasTarget ? calcLoadAmountILS(rawBalance, targetK) : 0;
+  const onRoute = isOnRouteToday(t); // מסוף שלא מתוכנן ביום הקו הזה - לא נספר ולא מוצג לו סכום
+  const loadAmount = hasTarget && onRoute ? calcLoadAmountILS(rawBalance, targetK) : 0;
   const isAlert = rawBalance <= thresholdNum;
   const isDone = Boolean(t.refilled);
   const sector = getTerminalSector(t);
@@ -736,8 +755,8 @@ function renderTerminalCard(t, index) {
     isDone || isHidden ? "done" : ""
   ].filter(Boolean).join(" ");
 
-  const fillClass = !hasTarget ? "fill-none" : loadAmount > 0 ? "fill-need" : "fill-ok";
-  const fillText = !hasTarget ? "יעד לא הוגדר" : loadAmount > 0 ? `למלא ${formatAmountK(loadAmount)}` : "תקין ✓";
+  const fillClass = !onRoute ? "fill-none" : !hasTarget ? "fill-none" : loadAmount > 0 ? "fill-need" : "fill-ok";
+  const fillText = !onRoute ? "לא בקו היום" : !hasTarget ? "יעד לא הוגדר" : loadAmount > 0 ? `למלא ${formatAmountK(loadAmount)}` : "תקין ✓";
   const moreOpen = openMoreIds.has(id);
   // תקלה: אין תקשורת, או יתרה מתחת לסף ההתראה - הכרטיס אדום ומהבהב (גם בלי צורך בהטענה),
   // עד שנפתחת קריאה לטכנאי; אז הוא נשאר אדום בלי הבהוב
@@ -745,6 +764,7 @@ function renderTerminalCard(t, index) {
   const techAt = Number(t.techCallAt) || 0;
   const techOpen = techAt > 0;
   const cls = [cardClasses, isAlert && !isHidden ? "alert" : "", isFault ? "fault" : "", isFault && !techOpen ? "fault-blink" : "",
+    !onRoute && !isFault ? "off-route" : "",
     moreOpen ? "show-more" : ""].filter(Boolean).join(" ");
   const faultWhy = [noComm ? "אין תקשורת" : "", isAlert ? "יתרה מתחת לסף" : ""].filter(Boolean).join(" · ");
 
@@ -771,6 +791,7 @@ function renderTerminalCard(t, index) {
         ${noComm && !isHidden ? `<span class="chip chip-offline" title="תקשורת אחרונה: ${hhmm(lastComm)}">📡 אין תקשורת מ-${hhmm(lastComm)}</span>` : ""}
         ${noActivity && !isHidden ? `<span class="chip chip-warn">💤 אין פעילות היום</span>` : ""}
         ${techOpen ? `<button type="button" class="chip chip-tech" title="לחץ לסגירת הקריאה" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 קריאה לטכנאי פתוחה מ-${hhmm(techAt)}${t.techCallBy ? " · " + escapeHtml(t.techCallBy) : ""}</button>` : ""}
+        ${!onRoute ? `<span class="chip chip-route-off">📅 לא בקו היום · ביקור הבא: ${DAYS[nextVisitDayFor(t)]}</span>` : hasOwnVisitDays(t) ? `<span class="chip chip-muted">📅 ביקור: ${terminalDays(t).map((d) => DAYS[d]).join(", ")}</span>` : ""}
         <span class="chip chip-muted">${formatAmountILS(txMidnight)} עסקאות מחצות</span>
       </div>
       ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span></div>` : ""}
@@ -785,6 +806,7 @@ function renderTerminalCard(t, index) {
       </div>
       <div class="tc-more">
         <button type="button" class="owner-only" data-act="openSectorPicker" data-id="${safeIdAttr}">🏷️ מגזר: ${sectorLabel}</button>
+        <button type="button" class="owner-only" data-act="openVisitDaysPicker" data-id="${safeIdAttr}">📅 ימי ביקור: ${hasOwnVisitDays(t) ? terminalDays(t).map((d) => DAYS[d]).join(", ") : "כמו הקו"}</button>
         <button type="button" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 ${paperNeeded ? "בטל סימון נייר" : "נגמר נייר"}</button>
         <button type="button"${techOpen ? "" : ' class="tech-btn"'} data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "נפתחה קריאה לטכנאי"}</button>
         <button type="button" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${noteText ? "ערוך הערה" : "הוסף הערה"}</button>
@@ -852,7 +874,7 @@ function updateStatsAndList(allTerminals) {
 
   const totalBalance = filtered.reduce((acc, t) => acc + Number(t.balance ?? 0), 0);
   const totalTxMidnight = filtered.reduce((acc, t) => acc + getTerminalTxMidnight(t), 0);
-  const loads = filtered.map((t) => (t.refilled ? 0 : calcLoadAmountILS(t.balance, getEffectiveTargetK(t))));
+  const loads = filtered.map((t) => (t.refilled || !isOnRouteToday(t) ? 0 : calcLoadAmountILS(t.balance, getEffectiveTargetK(t))));
   const totalToLoad = loads.reduce((acc, v) => acc + v, 0);
   const stationsToFill = loads.filter((v) => v > 0).length;
   const totalPacks5k = countPacks5k(loads);
@@ -879,6 +901,42 @@ function updateStatsAndList(allTerminals) {
   document.getElementById("appbarMini").innerHTML =
     `להטעין <b>₪${formatAmountILS(totalToLoad)}</b> · ${stationsToFill} תחנות${alertTerminals.length ? ` · 🚨 ${alertTerminals.length}` : ""}`;
 }
+
+// ימי ביקור למסוף מסוים (למשל פעם בשבוע). ריק / זהה לימי הקו = כמו הקו
+let visitPickerId = null;
+window.openVisitDaysPicker = function (terminalId) {
+  if (!guardManage()) return;
+  const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
+  if (!t) return;
+  visitPickerId = String(terminalId);
+  document.getElementById("visitPickerName").textContent = t.name || terminalId;
+  const sel = terminalDays(t);
+  document.getElementById("visitDaysBox").innerHTML = DAYS.map((day, i) =>
+    `<label class="day-chip"><input type="checkbox" value="${i}" ${sel.includes(i) ? "checked" : ""} /> ${escapeHtml(day)}</label>`).join("");
+  document.getElementById("visitRouteNote").textContent = `ימי הקו הרגילים: ${[...new Set(routeDays)].sort((a, b) => a - b).map((d) => DAYS[d]).join(", ")}`;
+  openSheet("visitDaysPanel");
+};
+async function saveVisitDays(days) {
+  if (!visitPickerId || !guardManage()) return;
+  const route = [...new Set(routeDays)].sort((a, b) => a - b);
+  const same = days.length === route.length && days.every((d, i) => d === route[i]);
+  const ref = db.collection("distributors").doc(dataUid).collection("terminals").doc(visitPickerId);
+  closeSheets();
+  try {
+    await ref.set({ visitDays: !days.length || same ? firebase.firestore.FieldValue.delete() : days }, { merge: true });
+    showToast(!days.length || same
+      ? "המסוף חזר לימי הקו הרגילים"
+      : `נקבעו ימי ביקור: ${days.map((d) => DAYS[d]).join(", ")}. כדי לעדכן את היעד - "החל יעדים לפי יום ביקור" בדוחות`);
+  } catch (err) {
+    alert(errorHe(err, "השמירה נכשלה"));
+  }
+}
+document.getElementById("visitDaysSaveBtn").addEventListener("click", () => {
+  const days = [...document.querySelectorAll("#visitDaysBox input:checked")].map((el) => Number(el.value)).sort((a, b) => a - b);
+  if (!days.length) { alert("יש לסמן לפחות יום אחד, או ללחוץ \"כמו ימי הקו\""); return; }
+  saveVisitDays(days);
+});
+document.getElementById("visitDaysResetBtn").addEventListener("click", () => saveVisitDays([]));
 
 // בחירת מגזר מתפריט ⋯ של המסוף (התגית בכרטיס - לתצוגה בלבד)
 let sectorPickerId = null;
@@ -1051,7 +1109,7 @@ window.openEditTargetModal = async function (terminalId) {
       return;
     }
     const map = {};
-    [...new Set(routeDays)].forEach((d) => { map[String(d)] = parsedK; });
+    terminalDays(t).forEach((d) => { map[String(d)] = parsedK; });
     await ref.set({ baseTargetK: parsedK, targetByDay: map, manualTarget: true }, { merge: true });
     showToast(`🔒 נקבע יעד ידני ${parsedK}K. העדכון האוטומטי לא ישנה אותו.`);
   } catch (err) {
@@ -1333,11 +1391,17 @@ function terminalIsFault(t) {
   return Date.now() - from > 5 * 3600 * 1000;
 }
 function terminalLoadAmount(t) {
-  if (t.refilled) return 0;
+  if (t.refilled || !isOnRouteToday(t)) return 0;
   const k = getEffectiveTargetK(t);
   return k === null ? 0 : calcLoadAmountILS(t.balance, k);
 }
 function sortTerminals(list) {
+  // מסופים שלא בקו היום - תמיד בסוף הרשימה
+  const on = list.filter((t) => isOnRouteToday(t));
+  const off = list.filter((t) => !isOnRouteToday(t));
+  return [...sortOnRoute(on), ...off];
+}
+function sortOnRoute(list) {
   if (sortMode === "route") return list;
   const order = (t) => Number(t.order ?? 9999);
   const key = {
@@ -1802,14 +1866,14 @@ document.getElementById("saveAndSyncCasBtn").addEventListener("click", async () 
 document.getElementById("whatsappBtn").addEventListener("click", () => {
   const visibleTerminals = currentTerminals;
   const totalToLoad = visibleTerminals.reduce(
-    (acc, t) => acc + (t.refilled ? 0 : calcLoadAmountILS(t.balance, getEffectiveTargetK(t))),
+    (acc, t) => acc + terminalLoadAmount(t),
     0
   );
   const totalTxMidnight = visibleTerminals.reduce(
     (acc, t) => acc + getTerminalTxMidnight(t),
     0
   );
-  const totalPacks5k = countPacks5k(visibleTerminals.map((t) => (t.refilled ? 0 : calcLoadAmountILS(t.balance, getEffectiveTargetK(t)))));
+  const totalPacks5k = countPacks5k(visibleTerminals.map((t) => terminalLoadAmount(t)));
   const lines = [
     "*דוח מצב מסופים*",
     `סה"כ להטענה: ₪${formatAmountILS(totalToLoad)} | חבילות 5K מהבנק: ${totalPacks5k} | עסקאות מחצות: ${formatAmountILS(totalTxMidnight)}`,
@@ -1817,9 +1881,11 @@ document.getElementById("whatsappBtn").addEventListener("click", () => {
   ];
   visibleTerminals.forEach((t, idx) => {
     const targetK = getEffectiveTargetK(t);
-    const loadAmt = t.refilled ? 0 : calcLoadAmountILS(t.balance, targetK);
+    const loadAmt = terminalLoadAmount(t);
     const targetLabel = targetK !== null ? `${targetK}K` : "לא הוגדר";
-    const statusText = t.refilled
+    const statusText = !isOnRouteToday(t)
+      ? `לא בקו היום (ביקור הבא: ${DAYS[nextVisitDayFor(t)]})`
+      : t.refilled
       ? "הוטען ✓"
       : (targetK === null
         ? "יעד לא הוגדר"
@@ -2733,6 +2799,7 @@ function computePlan(days, terminals) {
 
   const rows = terminals.map((t) => {
     const tid = String(t.id);
+    const rd = terminalDays(t); // ימי הביקור של המסוף הזה
     const first = dates.find((d) => days.get(d)[tid]);
     if (!first) return { t, enough: false, n: 0 };
     const sums = Array(7).fill(0);
@@ -2841,7 +2908,7 @@ function computePlan(days, terminals) {
     const periodPct = pr.sal.length >= 2 && pr.alw.length >= 2
       ? { salaries: periodPctFromRatio(avg(pr.sal)), allowances: periodPctFromRatio(avg(pr.alw)) }
       : null;
-    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level, floored, isNew: ageDays < 120, periodPct };
+    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level, floored, isNew: ageDays < 120, periodPct, rd };
   });
 
   // מה שנלמד לכל הקו: משכורות, קצבאות, ימי השבוע
@@ -2873,7 +2940,8 @@ function computePlan(days, terminals) {
     weakDay: wk.indexOf(Math.min(...wk.filter((x) => x !== null)))
   } : null;
 
-  return { rows, rd, from: windowDates[0], to: lastDate, learned };
+  const rdAll = [...new Set([...rd, ...rows.flatMap((r) => r.rd || [])])].sort((a, b) => a - b);
+  return { rows, rd: rdAll, from: windowDates[0], to: lastDate, learned };
 }
 
 function renderPlan(plan) {
@@ -2900,14 +2968,16 @@ function renderPlan(plan) {
     const name = escapeHtml(r.t.name || r.t.id);
     if (!r.enough) return `<tr><td>${name}</td><td colspan="${plan.rd.length + 1}" class="plan-sub">אין מספיק נתונים (${r.n} ימים)</td></tr>`;
     const cells = plan.rd.map((d, i) => {
+      if (!r.rd.includes(d)) return `<td class="plan-sub">—</td>`;
       const cur = dayTargetK(r.t, d);
+      const ownCover = hasOwnVisitDays(r.t) ? `<br><span class="plan-sub">📅 ל-${r.byDay[d].cover} ימים</span>` : "";
       if (r.t.manualTarget && cur !== null) {
         totals[i] += cur;
         return `<td><b>${cur}K</b> <span class="plan-sub">🔒 ידני</span><br><span class="plan-sub">מומלץ ${r.byDay[d].k}K</span></td>`;
       }
       totals[i] += r.byDay[d].k;
       const note = cur === null ? "" : cur === r.byDay[d].k ? ' <span class="plan-sub">✓</span>' : `<br><span class="plan-sub">מוגדר ${cur}K</span>`;
-      return `<td><b>${r.byDay[d].k}K</b>${note}${r.byDay[d].capSal ? `<br><span class="plan-sub">במשכורות עד ${r.byDay[d].capSal}K</span>` : ""}</td>`;
+      return `<td><b>${r.byDay[d].k}K</b>${note}${r.byDay[d].capSal ? `<br><span class="plan-sub">במשכורות עד ${r.byDay[d].capSal}K</span>` : ""}${ownCover}</td>`;
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
     return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span>${r.level !== null && r.level >= 1.15
@@ -2949,8 +3019,8 @@ function renderPlanActions(plan) {
     status.textContent = "אין עדיין מספיק נתונים להמלצה. העלה דוחות עבר בכרטיס שמתחת.";
   } else {
     const okAuto = ok.filter((r) => !r.t.manualTarget);
-    const same = okAuto.filter((r) => plan.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k && dayCapSalK(r.t, d) === (r.byDay[d].capSal || null))).length + (ok.length - okAuto.length);
-    const any = ok.some((r) => plan.rd.some((d) => dayTargetK(r.t, d) !== null));
+    const same = okAuto.filter((r) => r.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k && dayCapSalK(r.t, d) === (r.byDay[d].capSal || null))).length + (ok.length - okAuto.length);
+    const any = ok.some((r) => r.rd.some((d) => dayTargetK(r.t, d) !== null));
     status.textContent = same === ok.length
       ? `✓ היעדים באתר מעודכנים לפי הטבלה (${ok.length} מסופים).`
       : any
@@ -3048,7 +3118,7 @@ async function syncPeriodPct(learned) {
 
 // ---------- עדכון אוטומטי של היעדים לפי יום (פעם בשבוע) ----------
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 3; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 4; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
@@ -3079,7 +3149,7 @@ async function maybeAutoApplyPlan() {
     await syncPeriodPct(plan.learned);
     const done = await writeDayTargets((r) => {
       const map = {};
-      plan.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
+      r.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
       return map;
     }, (n) => `🔄 היעדים לפי יום עודכנו אוטומטית לפי הנתונים האחרונים (${n} מסופים)`, true);
     if (done) {
@@ -3131,7 +3201,7 @@ async function applyPlanTargets() {
   if (!confirm("לקבוע לכל מסוף יעד מילוי לפי יום הביקור, לפי הטבלה? היעד הכללי נשאר לימים שאין להם יעד.")) return;
   const done = await writeDayTargets((r) => {
     const map = {};
-    lastPlan.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
+    r.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
     return map;
   }, (n) => `נקבעו יעדים לפי יום ל-${n} מסופים. מעכשיו הם יתעדכנו אוטומטית פעם בשבוע.`);
   if (done) await savePlanAuto(true);
@@ -3455,7 +3525,7 @@ auth.onAuthStateChanged((user) => {
 });
   
 // לחיצות בכרטיסי המסופים (במקום onclick בתוך ה-HTML - מאפשר מדיניות אבטחת תוכן קשיחה)
-const CARD_ACTIONS = ["openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
+const CARD_ACTIONS = ["openVisitDaysPicker", "openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn || !CARD_ACTIONS.includes(btn.dataset.act)) return;

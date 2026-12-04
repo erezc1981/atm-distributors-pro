@@ -613,6 +613,8 @@
     .sector-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
     .sector-opt { padding: 12px; border-radius: 12px; border: 2px solid; font-weight: 800; font-size: 1rem; }
     .sector-opt.active { outline: 3px solid var(--primary); outline-offset: 2px; }
+    .terminal-card.off-route { opacity: 0.55; }
+    .chip-route-off { background: #f1f5f9; color: #334155; border-color: #cbd5e1; font-weight: 700; }
     .link-btn { background: none; border: 0; padding: 0; color: var(--primary, #2563eb); text-decoration: underline; font: inherit; cursor: pointer; }
 
     /* ===== חלון תשלום ===== */
@@ -822,6 +824,18 @@
         <div id="daysContainer" class="days-row"></div>
         <button id="saveRouteBtn" type="button" class="btn-primary">תשמור ימי קו חלוקה</button>
         <span id="routeSavedMsg" class="status-note"></span>
+      </section>
+
+      <!-- ימי ביקור למסוף -->
+      <section id="visitDaysPanel" class="panel sheet hidden" role="dialog" aria-modal="true" aria-label="ימי ביקור במסוף">
+        <div class="sheet-head"><strong>📅 ימי ביקור במסוף</strong><button type="button" class="sheet-close" data-close-sheet aria-label="סגור">✕</button></div>
+        <p class="status-note" style="margin:6px 0 4px;"><b id="visitPickerName"></b> · באילו ימים אתה מגיע למסוף הזה? ביום אחר הוא לא ייכלל בהטענה, והיעד שלו יספיק עד הביקור הבא שלו.</p>
+        <p id="visitRouteNote" class="status-note" style="margin:0 0 8px;"></p>
+        <div id="visitDaysBox" class="days-row"></div>
+        <div class="onb-actions">
+          <button id="visitDaysSaveBtn" type="button" class="btn-primary">שמור ימי ביקור</button>
+          <button id="visitDaysResetBtn" type="button" class="link-btn">כמו ימי הקו</button>
+        </div>
       </section>
 
       <!-- בחירת מגזר למסוף -->
