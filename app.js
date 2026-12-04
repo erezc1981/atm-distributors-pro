@@ -813,8 +813,6 @@ function renderTerminalCard(t, index) {
         <button type="button" data-act="editLocation" data-id="${safeIdAttr}">📍 ${hasLocation(t) ? "עדכן מיקום" : "הוסף מיקום"}${t.photoAt ? " · 📷" : " / תמונה"}</button>
         <button type="button" class="owner-only" data-act="openEditTargetModal" data-id="${safeIdAttr}">🎯 יעד מילוי</button>
         <button type="button" class="owner-only" data-act="editTerminalThreshold" data-id="${safeIdAttr}">🔔 סף התראה</button>
-        ${sortMode === "route" ? `<button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="-1">▲ הזז למעלה</button>
-        <button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="1">▼ הזז למטה</button>` : ""}
       </div>
     </article>`;
 }
