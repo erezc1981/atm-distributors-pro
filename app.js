@@ -91,6 +91,9 @@ const ADJUSTMENTS = {
 let currentUser = null;
 let currentTerminals = [];
 let searchQuery = "";
+let sortMode = "route"; // סידור רשימת המסופים (ראה sortTerminals)
+try { sortMode = localStorage.getItem("atm_sort") || "route"; } catch (e) { /* ignore */ }
+if (!["route", "load", "balance", "faults"].includes(sortMode)) sortMode = "route";
 let unsubscribeTerminals = null;
 let unsubscribeCas = null;
 let unsubscribeProfile = null;
@@ -787,8 +790,8 @@ function renderTerminalCard(t, index) {
         <button type="button" data-act="editLocation" data-id="${safeIdAttr}">📍 ${hasLocation(t) ? "עדכן מיקום" : "הוסף מיקום"}${t.photoAt ? " · 📷" : " / תמונה"}</button>
         <button type="button" class="owner-only" data-act="openEditTargetModal" data-id="${safeIdAttr}">🎯 יעד מילוי</button>
         <button type="button" class="owner-only" data-act="editTerminalThreshold" data-id="${safeIdAttr}">🔔 סף התראה</button>
-        <button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="-1">▲ הזז למעלה</button>
-        <button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="1">▼ הזז למטה</button>
+        ${sortMode === "route" ? `<button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="-1">▲ הזז למעלה</button>
+        <button type="button" class="owner-only" data-act="moveTerminal" data-id="${safeIdAttr}" data-arg="1">▼ הזז למטה</button>` : ""}
       </div>
     </article>`;
 }
@@ -824,7 +827,7 @@ function updateStatsAndList(allTerminals) {
     String(t.name || "").toLowerCase().includes(q) ||
     String(t.id || "").toLowerCase().includes(q) ||
     String(t.notes || "").toLowerCase().includes(q);
-  const listed = listSource.filter(matches);
+  const listed = sortTerminals(listSource.filter(matches));
   const filtered = q
     ? terminals.filter(
         (t) =>
@@ -1283,6 +1286,56 @@ document.getElementById("confirmPaymentBtn").addEventListener("click", async () 
     btn.disabled = false;
   }
 });
+
+// ---------- סידור הרשימה ----------
+// מסלול = הסדר שקבעת (▲/▼); להטענה = הכי הרבה כסף קודם; יתרה נמוכה קודם; תקלות קודם, אחריהן מה שצריך הטענה
+
+function terminalIsFault(t) {
+  const balance = Number(t.balance ?? 0);
+  if (balance <= getTerminalThreshold(t)) return true;
+  const lastComm = Number(t.lastCommAt) || 0;
+  const now = new Date();
+  if (now.getHours() < 6 || !lastComm) return false;
+  if (getTerminalSector(t) === "haredi" && isHarediRestNow()) return false;
+  const dayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 6).getTime();
+  const from = Math.max(getTerminalSector(t) === "haredi" ? Math.max(lastComm, lastRestEndMs()) : lastComm, dayStart);
+  return Date.now() - from > 5 * 3600 * 1000;
+}
+function terminalLoadAmount(t) {
+  if (t.refilled) return 0;
+  const k = getEffectiveTargetK(t);
+  return k === null ? 0 : calcLoadAmountILS(t.balance, k);
+}
+function sortTerminals(list) {
+  if (sortMode === "route") return list;
+  const order = (t) => Number(t.order ?? 9999);
+  const key = {
+    load: (t) => [-terminalLoadAmount(t)],
+    balance: (t) => [Number(t.balance ?? 0)],
+    faults: (t) => [terminalIsFault(t) ? 0 : terminalLoadAmount(t) > 0 ? 1 : 2, -terminalLoadAmount(t)]
+  }[sortMode];
+  return [...list].sort((a, b) => {
+    const ka = key(a), kb = key(b);
+    for (let i = 0; i < ka.length; i++) if (ka[i] !== kb[i]) return ka[i] - kb[i];
+    return order(a) - order(b);
+  });
+}
+function syncSortButtons() {
+  document.querySelectorAll("#sortBar .sort-btn").forEach((b) => {
+    const on = b.getAttribute("data-sort") === sortMode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
+}
+document.getElementById("sortBar").addEventListener("click", (e) => {
+  const b = e.target.closest(".sort-btn");
+  if (!b) return;
+  sortMode = b.getAttribute("data-sort");
+  try { localStorage.setItem("atm_sort", sortMode); } catch (err) { /* ignore */ }
+  syncSortButtons();
+  updateStatsAndList(currentTerminals);
+});
+syncSortButtons();
 
 document.getElementById("searchInput").addEventListener("input", (e) => {
   searchQuery = e.target.value || "";
