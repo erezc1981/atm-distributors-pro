@@ -174,7 +174,7 @@ service cloud.firestore {
                  'sector', 'paperRollNeeded', 'threshold', 'notes', 'baseTargetK',
                  'refilled', 'lastRefilledAt', 'lastRefillId', 'hidden', 'order',
                  'address', 'lat', 'lng', 'locationAt', 'photoAt', 'targetByDay', 'manualTarget',
-                 'techCallAt', 'techCallBy', 'periodPct'
+                 'techCallAt', 'techCallBy', 'periodPct', 'visitDays'
                ])
             && validNotes(request.resource.data)
             && validLocation(request.resource.data)
@@ -184,6 +184,8 @@ service cloud.firestore {
                 || (request.resource.data.baseTargetK is number && request.resource.data.baseTargetK >= 0 && request.resource.data.baseTargetK <= 1000))
             && (!('sector' in changedKeys()) || request.resource.data.sector in ['jewish', 'haredi', 'arab', 'none', 'mixed'])
             && (!('manualTarget' in changedKeys()) || request.resource.data.manualTarget is bool)
+            && (!('visitDays' in changedKeys()) || !('visitDays' in request.resource.data)
+                || (request.resource.data.visitDays is list && request.resource.data.visitDays.size() <= 7))
             && validTechCall(request.resource.data)
             && (!('periodPct' in changedKeys()) || !('periodPct' in request.resource.data)
                 || (request.resource.data.periodPct is map
