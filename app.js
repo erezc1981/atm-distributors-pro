@@ -2000,6 +2000,9 @@ async function startSession(user) {
   document.getElementById("userEmailBadge").textContent = user.email || "";
   // קישור לניהול מנויים - רק למנהל (ההרשאה עצמה נאכפת ב-firestore.rules)
   document.getElementById("adminLink").classList.toggle("hidden", user.uid !== ADMIN_UID);
+  // התראות וואטסאפ אוטומטיות - רק בחשבון הראשי. אצל שאר המפיצים הוואטסאפ רק בלחיצה
+  // (שליחת דוח החלוקה ורשימת ההערות מהטלפון שלהם), בלי מסך התראות
+  document.getElementById("toggleAlertsBtn").classList.toggle("hidden", !WA_ALERTS_FOR_ALL && user.uid !== ADMIN_UID);
 
   const r = await resolveRole(user);
   if (auth.currentUser !== user) return; // המשתמש התנתק בינתיים
