@@ -3165,10 +3165,10 @@ function renderPlanActions(plan) {
     const same = okAuto.filter((r) => r.rd.every((d) => dayTargetK(r.t, d) === r.byDay[d].k && dayCapSalK(r.t, d) === (r.byDay[d].capSal || null))).length + (ok.length - okAuto.length);
     const any = ok.some((r) => r.rd.some((d) => dayTargetK(r.t, d) !== null));
     status.textContent = same === ok.length
-      ? `✓ היעדים באתר מעודכנים לפי הטבלה (${ok.length} מסופים).`
+      ? `✓ היעדים באתר מעודכנים לפי החישוב (${ok.length} מסופים).`
       : any
         ? `⚠️ ב-${ok.length - same} מסופים היעד שמוגדר שונה מההמלצה העדכנית. לחץ כדי לעדכן.`
-        : "עדיין לא הוגדרו יעדים לפי יום. לחץ כדי לקבוע אותם לפי הטבלה למטה.";
+        : "עדיין לא הוגדרו יעדים לפי יום. לחץ כדי לקבוע אותם לפי הנתונים.";
   }
   const auto = document.getElementById("planAutoInput");
   auto.checked = Boolean(planAuto && planAuto.enabled);
@@ -3341,7 +3341,7 @@ async function writeDayTargets(build, doneMsg, quiet) {
 
 async function applyPlanTargets() {
   if (!canImportHistory() || !guardManage() || !lastPlan) return;
-  if (!confirm("לקבוע לכל מסוף יעד מילוי לפי יום הביקור, לפי הטבלה? היעד הכללי נשאר לימים שאין להם יעד.")) return;
+  if (!confirm("לקבוע לכל מסוף יעד מילוי לפי יום הביקור, לפי הנתונים? היעד הכללי נשאר לימים שאין להם יעד.")) return;
   const done = await writeDayTargets((r) => {
     const map = {};
     r.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
