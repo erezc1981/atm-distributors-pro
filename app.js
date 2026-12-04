@@ -765,7 +765,7 @@ function renderTerminalCard(t, index) {
         </div>
       </div>
       <div class="tc-chips">
-        <button type="button" class="chip sector-badge ${sectorClass}" title="החלפת מגזר" data-act="toggleTerminalSector" data-id="${safeIdAttr}">${sectorLabel}</button>
+        <span class="chip sector-badge ${sectorClass}">${sectorLabel}</span>
         ${paperNeeded ? `<button type="button" class="chip chip-warn" title="לחץ לביטול" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 נייר להחלפה</button>` : ""}
         ${isHidden ? `<span class="chip chip-muted">מוסתר</span>` : ""}
         ${noComm && !isHidden ? `<span class="chip chip-offline" title="תקשורת אחרונה: ${hhmm(lastComm)}">📡 אין תקשורת מ-${hhmm(lastComm)}</span>` : ""}
@@ -784,6 +784,7 @@ function renderTerminalCard(t, index) {
         <button type="button" class="more-btn" aria-label="פעולות נוספות" aria-expanded="${moreOpen}" data-act="toggleMore" data-id="${safeIdAttr}">⋯</button>
       </div>
       <div class="tc-more">
+        <button type="button" class="owner-only" data-act="openSectorPicker" data-id="${safeIdAttr}">🏷️ מגזר: ${sectorLabel}</button>
         <button type="button" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 ${paperNeeded ? "בטל סימון נייר" : "נגמר נייר"}</button>
         <button type="button"${techOpen ? "" : ' class="tech-btn"'} data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "נפתחה קריאה לטכנאי"}</button>
         <button type="button" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${noteText ? "ערוך הערה" : "הוסף הערה"}</button>
@@ -878,6 +879,36 @@ function updateStatsAndList(allTerminals) {
   document.getElementById("appbarMini").innerHTML =
     `להטעין <b>₪${formatAmountILS(totalToLoad)}</b> · ${stationsToFill} תחנות${alertTerminals.length ? ` · 🚨 ${alertTerminals.length}` : ""}`;
 }
+
+// בחירת מגזר מתפריט ⋯ של המסוף (התגית בכרטיס - לתצוגה בלבד)
+let sectorPickerId = null;
+window.openSectorPicker = function (terminalId) {
+  if (!guardManage()) return;
+  const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
+  if (!t) return;
+  sectorPickerId = String(terminalId);
+  document.getElementById("sectorPickerName").textContent = t.name || terminalId;
+  const cur = getTerminalSector(t);
+  document.querySelectorAll("#sectorPanel [data-sector]").forEach((b) => {
+    const on = b.getAttribute("data-sector") === cur;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-pressed", String(on));
+  });
+  openSheet("sectorPanel");
+};
+document.getElementById("sectorPanel").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-sector]");
+  if (!b || !sectorPickerId || !guardManage()) return;
+  const sector = b.getAttribute("data-sector");
+  const id = sectorPickerId;
+  closeSheets();
+  try {
+    await db.collection("distributors").doc(dataUid).collection("terminals").doc(id).set({ sector }, { merge: true });
+    showToast(`המגזר עודכן: ${b.textContent.trim()}`);
+  } catch (err) {
+    alert(errorHe(err, "השמירה נכשלה"));
+  }
+});
 
 window.toggleTerminalSector = async function (terminalId) {
   if (!guardManage()) return;
@@ -3424,7 +3455,7 @@ auth.onAuthStateChanged((user) => {
 });
   
 // לחיצות בכרטיסי המסופים (במקום onclick בתוך ה-HTML - מאפשר מדיניות אבטחת תוכן קשיחה)
-const CARD_ACTIONS = ["toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
+const CARD_ACTIONS = ["openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn || !CARD_ACTIONS.includes(btn.dataset.act)) return;

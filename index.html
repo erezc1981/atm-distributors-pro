@@ -610,6 +610,9 @@
     .sort-label { font-size: 0.84rem; color: var(--muted); font-weight: 700; white-space: nowrap; }
     .sort-btn { white-space: nowrap; padding: 6px 12px; border-radius: 999px; font-size: 0.86rem; font-weight: 700; background: var(--card); border: 1px solid var(--border); color: var(--text); }
     .sort-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
+    .sector-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 8px; }
+    .sector-opt { padding: 12px; border-radius: 12px; border: 2px solid; font-weight: 800; font-size: 1rem; }
+    .sector-opt.active { outline: 3px solid var(--primary); outline-offset: 2px; }
     .link-btn { background: none; border: 0; padding: 0; color: var(--primary, #2563eb); text-decoration: underline; font: inherit; cursor: pointer; }
 
     /* ===== חלון תשלום ===== */
@@ -819,6 +822,19 @@
         <div id="daysContainer" class="days-row"></div>
         <button id="saveRouteBtn" type="button" class="btn-primary">תשמור ימי קו חלוקה</button>
         <span id="routeSavedMsg" class="status-note"></span>
+      </section>
+
+      <!-- בחירת מגזר למסוף -->
+      <section id="sectorPanel" class="panel sheet hidden" role="dialog" aria-modal="true" aria-label="מגזר המסוף">
+        <div class="sheet-head"><strong>🏷️ מגזר המסוף</strong><button type="button" class="sheet-close" data-close-sheet aria-label="סגור">✕</button></div>
+        <p class="status-note" style="margin:6px 0 10px;"><b id="sectorPickerName"></b> · המגזר קובע אילו חגים ומועדים נכנסים לחישוב ההטענה.</p>
+        <div class="sector-options">
+          <button type="button" class="sector-opt sector-badge sector-jewish" data-sector="jewish">מגזר יהודי</button>
+          <button type="button" class="sector-opt sector-badge sector-haredi" data-sector="haredi">מגזר חרדי</button>
+          <button type="button" class="sector-opt sector-badge sector-arab" data-sector="arab">מגזר ערבי</button>
+          <button type="button" class="sector-opt sector-badge sector-mixed" data-sector="mixed">יהודי + ערבי</button>
+          <button type="button" class="sector-opt sector-badge sector-none" data-sector="none">ללא מגזר</button>
+        </div>
       </section>
 
       <!-- הכוונה בכניסה הראשונה -->
