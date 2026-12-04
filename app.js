@@ -792,7 +792,7 @@ function renderTerminalCard(t, index) {
         ${noActivity && !isHidden ? `<span class="chip chip-warn">💤 אין פעילות היום</span>` : ""}
         ${techOpen ? `<button type="button" class="chip chip-tech" title="לחץ לסגירת הקריאה" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 קריאה לטכנאי פתוחה מ-${hhmm(techAt)}${t.techCallBy ? " · " + escapeHtml(t.techCallBy) : ""}</button>` : ""}
         ${!onRoute ? `<span class="chip chip-route-off">📅 לא בקו היום · ביקור הבא: ${DAYS[nextVisitDayFor(t)]}</span>` : hasOwnVisitDays(t) ? `<span class="chip chip-muted">📅 ביקור: ${terminalDays(t).map((d) => DAYS[d]).join(", ")}</span>` : ""}
-        <span class="chip chip-muted">${formatAmountILS(txMidnight)} עסקאות מחצות</span>
+        <span class="chip chip-tx">🧾 ${formatAmountILS(txMidnight)} עסקאות מחצות</span>
       </div>
       ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span></div>` : ""}
       ${noteText ? `<button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button>` : ""}
