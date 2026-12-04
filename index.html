@@ -605,8 +605,8 @@
     .plan-learned-box { margin-top: 10px; }
     .trend-chip { display: inline-block; margin-top: 4px; padding: 2px 8px; border-radius: 999px; font-size: 0.76rem; font-weight: 700; white-space: nowrap; }
     .plan-learned-box > summary { cursor: pointer; font-weight: 700; font-size: 0.88rem; }
-    .sort-bar { display: flex; align-items: center; gap: 6px; overflow-x: auto; padding: 2px 0 8px; scrollbar-width: none; }
-    .sort-bar::-webkit-scrollbar { display: none; }
+    .sort-bar { display: flex; align-items: center; gap: 8px; padding: 2px 0 8px; }
+    .sort-select { flex: 1; min-width: 0; padding: 9px 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--card); font-weight: 700; color: var(--text); }
     .sort-label { font-size: 0.84rem; color: var(--muted); font-weight: 700; white-space: nowrap; }
     .sort-btn { white-space: nowrap; padding: 6px 12px; border-radius: 999px; font-size: 0.86rem; font-weight: 700; background: var(--card); border: 1px solid var(--border); color: var(--text); }
     .sort-btn.active { background: var(--primary); border-color: var(--primary); color: #fff; }
@@ -1110,12 +1110,14 @@
       <div class="search-wrap">
         <input id="searchInput" aria-label="חיפוש מסוף" type="search" placeholder="🔍 חיפוש מסוף, מספר או הערה..." />
       </div>
-      <div class="sort-bar" id="sortBar" role="group" aria-label="סידור המסופים">
-        <span class="sort-label">סידור:</span>
-        <button type="button" class="sort-btn active" data-sort="route" aria-pressed="true">🛣️ מסלול</button>
-        <button type="button" class="sort-btn" data-sort="load" aria-pressed="false">💰 להטענה</button>
-        <button type="button" class="sort-btn" data-sort="balance" aria-pressed="false">📉 יתרה נמוכה</button>
-        <button type="button" class="sort-btn" data-sort="faults" aria-pressed="false">🚨 תקלות</button>
+      <div class="sort-bar">
+        <label for="sortSelect" class="sort-label">סידור:</label>
+        <select id="sortSelect" class="sort-select">
+          <option value="route">🛣️ לפי המסלול</option>
+          <option value="load">💰 הכי הרבה להטענה קודם</option>
+          <option value="balance">📉 יתרה נמוכה קודם</option>
+          <option value="faults">🚨 תקלות קודם</option>
+        </select>
       </div>
 
       <!-- התאמות חישוב: יום הטענה, תקופה בחודש ומגזרים -->
