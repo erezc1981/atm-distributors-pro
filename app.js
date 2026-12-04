@@ -1416,16 +1416,10 @@ function sortOnRoute(list) {
   });
 }
 function syncSortButtons() {
-  document.querySelectorAll("#sortBar .sort-btn").forEach((b) => {
-    const on = b.getAttribute("data-sort") === sortMode;
-    b.classList.toggle("active", on);
-    b.setAttribute("aria-pressed", String(on));
-  });
+  document.getElementById("sortSelect").value = sortMode;
 }
-document.getElementById("sortBar").addEventListener("click", (e) => {
-  const b = e.target.closest(".sort-btn");
-  if (!b) return;
-  sortMode = b.getAttribute("data-sort");
+document.getElementById("sortSelect").addEventListener("change", (e) => {
+  sortMode = e.target.value;
   try { localStorage.setItem("atm_sort", sortMode); } catch (err) { /* ignore */ }
   syncSortButtons();
   updateStatsAndList(currentTerminals);
