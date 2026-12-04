@@ -3127,11 +3127,7 @@ function renderPlan(plan) {
       return `<td><b>${r.byDay[d].k}K</b>${note}${r.byDay[d].capSal ? `<br><span class="plan-sub">במשכורות עד ${r.byDay[d].capSal}K</span>` : ""}${ownCover}</td>`;
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
-    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span>${r.level !== null && r.level >= 1.15
-      ? `<br><span class="trend-chip trend-up-chip">▲ ${r.isNew ? "מסוף חדש, " : ""}בעלייה +${Math.round((r.level - 1) * 100)}% בחודש האחרון${r.trend > 1 || r.floored ? " · היעד הוגדל" : ""}</span>`
-      : r.level !== null && r.level <= 0.85
-        ? `<br><span class="trend-chip trend-down-chip">▼ בירידה ${Math.round((r.level - 1) * 100)}% בחודש האחרון</span>`
-        : ""}</td>${cells}<td>${base}</td></tr>`;
+    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span></td>${cells}<td>${base}</td></tr>`;
   }).join("");
   const foot = `<tr class="plan-total"><td>סה"כ לקו</td>${totals.map((v) => `<td>${v}K</td>`).join("")}<td></td></tr>`;
   const L = plan.learned;
@@ -3146,7 +3142,7 @@ function renderPlan(plan) {
     </table></div>
     <details class="plan-learned-box">
       <summary>איך זה מחושב, ומה עולה מהנתונים</summary>
-      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. מסוף שב-4 השבועות האחרונים נמשך בו 15% ומעלה יותר מהממוצע מקבל צפי לפי הרמה החדשה (▲). על זה מתווספות בחישוב ההתאמות של משכורות וקצבאות (לפי המסוף עצמו) וחגים.</p>
+      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. מסוף שב-4 השבועות האחרונים נמשך בו 15% ומעלה יותר מהממוצע מקבל צפי לפי הרמה החדשה (העליות והירידות מופיעות ב"מגמות ותחזית"). על זה מתווספות בחישוב ההתאמות של משכורות וקצבאות (לפי המסוף עצמו) וחגים.</p>
       ${learnedHtml}
     </details>`;
   renderPlanActions(plan);
