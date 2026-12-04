@@ -2711,8 +2711,8 @@ async function loadTrends() {
     const dk = dayTargetK(x.t, activeRules.refillDay);
     const current = dk !== null ? `${dk}K` : hasConfiguredTargetK(x.t) ? `${Number(x.t.baseTargetK)}K` : "לא הוגדר";
     const left = x.daysLeft === null ? "אין משיכות" : x.daysLeft < 1 ? "⚠️ לא יספיק ליום שלם" : `יספיק לעוד ~${x.daysLeft.toFixed(1)} ימים`;
-    return `<div class="trend-row trend-${x.trend.key}">
-      <div class="trend-top"><b>${escapeHtml(x.t.name || x.t.id)}</b>${x.compare ? `<span class="trend-badge">${x.trend.label}</span>` : `<span class="trend-badge">חדש - אין עדיין השוואה</span>`}</div>
+    return `<div class="trend-row trend-${x.trend.key}" data-tid="${escapeAttr(x.t.id)}" role="button" tabindex="0" aria-label="פירוט ${escapeAttr(x.t.name || x.t.id)}">
+      <div class="trend-top"><b>${escapeHtml(x.t.name || x.t.id)} <span class="det-more">פירוט ›</span></b>${x.compare ? `<span class="trend-badge">${x.trend.label}</span>` : `<span class="trend-badge">חדש - אין עדיין השוואה</span>`}</div>
       <div class="trend-meta">משיכות ₪${formatAmountILS(Math.round(x.curW))} ליום · ${Math.round(x.curTx)} עסקאות ליום${x.compare && x.txTrend.pct !== null ? ` (${x.txTrend.label})` : ""} · ${left}${x.outage ? ` · ${x.outage} ימי תקלה לא נספרו` : ""}</div>
       ${x.recK ? `<div class="trend-rec">🎯 יעד מומלץ לביקור הבא: <b>${x.recK}K</b> <span>(מוגדר: ${current} · מכסה ${cover} ימים + 15% ביטחון)</span></div>` : ""}
     </div>`;
@@ -2723,6 +2723,137 @@ async function loadTrends() {
       : `<span class="chip">השוואת מגמה תופיע כשיהיו נתונים גם על החודש האחרון וגם על 3 החודשים שלפניו</span>`}</div>
     ${rows}`;
 }
+
+// ---------- פירוט מסוף מתוך המגמות: נתונים, עליות/ירידות ומסקנות ----------
+async function openTerminalDetail(tid) {
+  const t = currentTerminals.find((x) => String(x.id) === String(tid));
+  if (!t) return;
+  const body = document.getElementById("terminalDetailBody");
+  document.getElementById("terminalDetailTitle").textContent = `📈 ${t.name || tid}`;
+  body.innerHTML = '<p class="status-note">טוען...</p>';
+  openSheet("terminalDetailPanel");
+  let daysMap;
+  try {
+    daysMap = await loadHistoryDays(false);
+  } catch (err) {
+    body.textContent = errorHe(err, "טעינת הנתונים נכשלה");
+    return;
+  }
+  const id = String(tid);
+  const today = localIsoDate(new Date());
+  const dates = [...daysMap.keys()].filter((d) => d < today).sort();
+  const first = dates.find((d) => (daysMap.get(d) || {})[id]);
+  if (!first) {
+    body.innerHTML = '<p class="status-note">אין עדיין נתונים על המסוף הזה. אפשר להעלות דוחות עבר בדוחות.</p>';
+    return;
+  }
+  const mine = dates.filter((d) => d >= first);
+  const lastDate = mine[mine.length - 1];
+  const back = (n) => localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - n * 864e5));
+  const val = (d, f) => Number(((daysMap.get(d) || {})[id] || {})[f] || 0);
+  const wd = (d) => new Date(d + "T12:00:00").getDay();
+  // יום תקלה: 0 משיכות ביום בשבוע שבו המסוף בדרך כלל עובד (חציון של אותו יום > 0)
+  const byW = Array.from({ length: 7 }, () => []);
+  mine.filter((d) => d >= back(119)).forEach((d) => byW[wd(d)].push(val(d, "withdrawn")));
+  const med = byW.map((a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; });
+  const isFaultDay = (d) => val(d, "withdrawn") === 0 && med[wd(d)] > 0;
+  const avg = (arr, f) => (arr.length ? arr.reduce((s, d) => s + val(d, f), 0) / arr.length : 0);
+  const ils = (n) => `₪${formatAmountILS(Math.round(n))}`;
+  const pct = (v) => `${v >= 0 ? "+" : ""}${Math.round(v * 100)}%`;
+
+  const recentAll = mine.filter((d) => d >= back(29));
+  const baseAll = mine.filter((d) => d >= back(119) && d < back(29));
+  const recent = recentAll.filter((d) => !isFaultDay(d));
+  const base = baseAll.filter((d) => !isFaultDay(d));
+  const rAvg = avg(recent, "withdrawn");
+  const bAvg = avg(base, "withdrawn");
+  const change = recent.length >= 10 && base.length >= 20 && bAvg > 0 ? rAvg / bAvg - 1 : null;
+  const rTx = avg(recent, "tx");
+  const bTx = avg(base, "tx");
+  const perTx = rTx > 0 ? rAvg / rTx : 0;
+  const perTxBase = bTx > 0 ? bAvg / bTx : 0;
+  const faults30 = recentAll.length - recent.length;
+  const faults90 = baseAll.length - base.length;
+
+  // לפי חודש (6 אחרונים)
+  const months = {};
+  mine.filter((d) => d >= back(185)).forEach((d) => {
+    const m = d.slice(0, 7);
+    const o = months[m] = months[m] || { w: 0, tx: 0, n: 0, faults: 0 };
+    if (isFaultDay(d)) { o.faults += 1; return; }
+    o.w += val(d, "withdrawn"); o.tx += val(d, "tx"); o.n += 1;
+  });
+  const monthNames = ["ינואר", "פברואר", "מרץ", "אפריל", "מאי", "יוני", "יולי", "אוגוסט", "ספטמבר", "אוקטובר", "נובמבר", "דצמבר"];
+  const mKeys = Object.keys(months).sort();
+  const maxM = Math.max(1, ...mKeys.map((m) => (months[m].n ? months[m].w / months[m].n : 0)));
+  const monthRows = mKeys.map((m) => {
+    const o = months[m];
+    const a = o.n ? o.w / o.n : 0;
+    return `<tr><td>${monthNames[Number(m.slice(5, 7)) - 1]} ${m.slice(2, 4)}</td><td>${ils(a)}<div class="bar"><span style="width:${Math.round((a / maxM) * 100)}%"></span></div></td><td>${o.n ? Math.round(o.tx / o.n) : 0}</td><td>${o.faults || "—"}</td></tr>`;
+  }).join("");
+
+  // לפי יום בשבוע (13 שבועות)
+  const wk = Array.from({ length: 7 }, (_, w) => {
+    const ds = mine.filter((d) => d >= back(90) && wd(d) === w && !isFaultDay(d) && !isPlanSpecialDate(d));
+    return { w, a: avg(ds, "withdrawn"), n: ds.length };
+  });
+  const maxW = Math.max(1, ...wk.map((x) => x.a));
+  const weekTotal = wk.reduce((s, x) => s + x.a, 0) || 1;
+  const strong = [...wk].sort((a, b) => b.a - a.a)[0];
+  const weekRows = wk.map((x) => `<div class="dw-row"><span>${DAYS[x.w]}</span><div class="bar"><span style="width:${Math.round((x.a / maxW) * 100)}%"></span></div><b>${ils(x.a)}</b></div>`).join("");
+  const weekendShare = (wk[5].a + wk[6].a) / weekTotal;
+
+  // מתוך התכנון (אם חושב)
+  const pr = lastPlan && lastPlan.rows ? lastPlan.rows.find((r) => String(r.t.id) === id && r.enough) : null;
+  const tr = lastTrends.find((x) => String(x.t.id) === id);
+
+  // מסקנות
+  const tips = [];
+  if (change !== null && change <= -0.15) {
+    tips.push(`📉 המשיכות ירדו ב-${Math.round(-change * 100)}% בחודש האחרון לעומת 3 החודשים שלפניו (בלי ימי תקלה). כדאי לבדוק אם השתנה משהו בעסק או בסביבה: שעות פתיחה, שיפוץ, כספומט מתחרה קרוב, או בעיה במסוף (נייר, כרטיסים שנדחים). היעד לא יורד לבד - אם הירידה נמשכת אפשר לשקול יעד נמוך יותר.`);
+  } else if (change !== null && change >= 0.15) {
+    tips.push(`📈 המשיכות עלו ב-${Math.round(change * 100)}% בחודש האחרון. ${pr && (pr.trend > 1 || pr.floored) ? "היעד כבר הוגדל לפי הקצב החדש." : "כדאי לוודא שהיעד מספיק - בטבלת היעדים בדוחות."}`);
+  } else if (change !== null) {
+    tips.push(Math.abs(change) < 0.05
+      ? `● המשיכות יציבות (${pct(change)}) לעומת 3 החודשים הקודמים.`
+      : `● ${change < 0 ? "ירידה קלה" : "עלייה קלה"} (${pct(change)}) לעומת 3 החודשים הקודמים - בטווח הרגיל, אין צורך לשנות יעד.`);
+  }
+  if (faults30 >= 3) tips.push(`🔧 ${faults30} ימים בחודש האחרון בלי אף משיכה, בימים שבהם המסוף בדרך כלל עובד. זה נראה כמו תקלות או ניתוקי תקשורת - כדאי לבדוק עם טכנאי. בימים האלה הכסף לא נמשך, כלומר הכנסה שהלכה לאיבוד.`);
+  if (perTxBase > 0 && perTx > 0 && Math.abs(perTx / perTxBase - 1) >= 0.15) {
+    tips.push(`💳 הסכום הממוצע לעסקה ${perTx > perTxBase ? "עלה" : "ירד"} מ-${ils(perTxBase)} ל-${ils(perTx)}. ${perTx < perTxBase ? "יותר עסקאות קטנות - אולי שווה לבדוק אם חסרים שטרות גדולים במחסנית." : ""}`);
+  }
+  if (weekendShare >= 0.35) tips.push(`📅 ${Math.round(weekendShare * 100)}% מהמשיכות השבועיות הן בשישי ובשבת. חשוב שהטעינה בחמישי תספיק לכל סוף השבוע.`);
+  if (strong && strong.a > 0) tips.push(`📊 היום החזק בשבוע: ${DAYS[strong.w]} (בממוצע ${ils(strong.a)}).`);
+  if (pr && pr.periodPct && pr.periodPct.salaries >= 30) tips.push(`💰 בימי משכורות (8–12) המשיכות עולות ב-${pr.periodPct.salaries}% - האתר מוסיף את זה לבד, עד התקרה שנקבעה.`);
+  if (pr && pr.safety >= 0.5) tips.push(`〰️ הצריכה במסוף הזה קופצת הרבה מיום ליום (מקדם ביטחון ${Math.round(pr.safety * 100)}%), ולכן היעד שלו גבוה יחסית לממוצע.`);
+  if (rAvg > 0 && rAvg < 1000 && !hasOwnVisitDays(t)) tips.push(`🗓️ שימוש נמוך (${ils(rAvg)} ביום). אפשר לשקול לבקר בו פחות - בתפריט ⋯ של המסוף ← "📅 ימי ביקור".`);
+  if (tr && tr.daysLeft !== null && tr.daysLeft < coverDaysForNextVisit()) tips.push(`⚠️ לפי הקצב של השבועיים האחרונים, היתרה הנוכחית תספיק לכ-${tr.daysLeft.toFixed(1)} ימים - פחות מהזמן עד הביקור הבא.`);
+
+  body.innerHTML = `
+    <div class="det-kpis">
+      <div><span>ממוצע ליום (30 יום)</span><b>${ils(rAvg)}</b>${change !== null ? `<em class="${change >= 0.15 ? "up" : change <= -0.15 ? "down" : ""}">${pct(change)}</em>` : ""}</div>
+      <div><span>עסקאות ליום</span><b>${Math.round(rTx)}</b></div>
+      <div><span>ממוצע לעסקה</span><b>${perTx ? ils(perTx) : "—"}</b></div>
+      <div><span>ימי תקלה (30 / 90 יום)</span><b>${faults30} / ${faults90}</b></div>
+    </div>
+    <h4 class="det-h">💡 מסקנות</h4>
+    <ul class="det-tips">${tips.map((x) => `<li>${escapeHtml(x)}</li>`).join("") || "<li>אין מספיק נתונים למסקנות.</li>"}</ul>
+    <h4 class="det-h">לפי חודש <span class="status-note">ממוצע ליום בלי ימי תקלה</span></h4>
+    <div class="plan-wrap"><table class="report-table det-table"><tr><th>חודש</th><th>ממוצע ליום</th><th>עסקאות ליום</th><th>ימי תקלה</th></tr>${monthRows}</table></div>
+    <h4 class="det-h">לפי יום בשבוע <span class="status-note">13 שבועות, ימים רגילים</span></h4>
+    <div class="det-week">${weekRows}</div>
+    <p class="status-note" style="margin-top:10px;">הנתונים: דוחות העבר שהועלו והנתונים שהסנכרון אוסף, עד ${new Date(lastDate + "T12:00:00").toLocaleDateString("he-IL")}. ימי תקלה = ימים בלי אף משיכה ביום שבו המסוף בדרך כלל עובד.</p>`;
+}
+
+document.getElementById("trendsOutput").addEventListener("click", (e) => {
+  const row = e.target.closest(".trend-row[data-tid]");
+  if (row) openTerminalDetail(row.getAttribute("data-tid"));
+});
+document.getElementById("trendsOutput").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".trend-row[data-tid]");
+  if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openTerminalDetail(row.getAttribute("data-tid")); }
+});
+
 
 // ---------- היסטוריה ותכנון מילוי לפי ימי הקו ----------
 // היסטוריה שהמפיץ העלה מדוחות עבר (distributors/{uid}/history/{YYYY-MM}) + מה שהמנוע אוסף (daily).
