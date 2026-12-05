@@ -2997,6 +2997,14 @@ function computePlan(days, terminals) {
     const rd = terminalDays(t); // ימי הביקור של המסוף הזה
     const first = dates.find((d) => days.get(d)[tid]);
     if (!first) return { t, enough: false, n: 0 };
+    // יום תקלה: 0 משיכות ביום בשבוע שבו המסוף בדרך כלל עובד (חציון > 0). מסוף שלא עבד לא מוריד את הממוצע
+    const wdVals = Array.from({ length: 7 }, () => []);
+    windowDates.forEach((d) => {
+      if (d < first || isPlanSpecialDate(d) || (days.get(d)[tid] || {}).unreliable) return;
+      wdVals[weekdayOf(d)].push((days.get(d)[tid] || {}).withdrawn || 0);
+    });
+    const wdMed = wdVals.map((a) => { const s = [...a].sort((x, y) => x - y); return s.length ? s[Math.floor(s.length / 2)] : 0; });
+    const isOutage = (d) => !((days.get(d)[tid] || {}).withdrawn > 0) && wdMed[weekdayOf(d)] > 0;
     const sums = Array(7).fill(0);
     const counts = Array(7).fill(0);
     let allSum = 0;
@@ -3004,6 +3012,7 @@ function computePlan(days, terminals) {
     windowDates.forEach((d) => {
       if (d < first || isPlanSpecialDate(d)) return;
       if ((days.get(d)[tid] || {}).unreliable) return; // יום הטענה שנמדד רק מהיתרה - לא אמין
+      if (isOutage(d)) return; // תקלה / בלי תקשורת
       const v = (days.get(d)[tid] || {}).withdrawn || 0; // יום בלי שורה = בלי משיכות
       const w = weekdayOf(d);
       sums[w] += v; counts[w] += 1; allSum += v; allN += 1;
@@ -3039,7 +3048,7 @@ function computePlan(days, terminals) {
       const r = weekdayOf(d);
       if (d < first || !rd.includes(r)) return;
       const span = Array.from({ length: nextRouteGap(r, rd) }, (_, k) => localIsoDate(new Date(Date.parse(d + "T12:00:00") + k * 864e5)));
-      if (span.some((x) => x > lastDate || !days.has(x) || isPlanSpecialDate(x) || (days.get(x)[tid] || {}).unreliable)) return;
+      if (span.some((x) => x > lastDate || !days.has(x) || isPlanSpecialDate(x) || (days.get(x)[tid] || {}).unreliable || isOutage(x))) return;
       const e = spanExpected(r);
       if (e > 0) ratios.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0) / e);
     });
@@ -3317,7 +3326,7 @@ async function syncPeriodPct(learned) {
 
 // ---------- עדכון אוטומטי של היעדים לפי יום (פעם בשבוע) ----------
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 5; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 6; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
