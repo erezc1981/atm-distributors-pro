@@ -333,6 +333,7 @@ function getEffectiveTargetK(t) {
   const perDay = dayTargetK(t, activeRules.refillDay);
   const baseK = perDay !== null ? perDay : Number(t.baseTargetK);
   const dayPct = manualExtraPct();
+  if (manualOnly) return Math.max(0, Math.round(baseK * (1 + dayPct / 100)));
   // תוספת משכורות/קצבאות: לפי ההיסטוריה של המסוף עצמו; אם אין לו מספיק נתונים - לפי כל הקו
   const ownPeriodPct = t.periodPct && typeof t.periodPct === "object" ? Number(t.periodPct[activeRules.monthPeriod]) : NaN;
   const fullPeriodPct = activeRules.monthPeriod !== "regular" && Number.isFinite(ownPeriodPct)
@@ -432,6 +433,18 @@ function syncRuleChipButtons() {
   if (pct) active.unshift(`תוספת ${pct > 0 ? "+" : ""}${pct}%`);
   const dayIdx = Number(activeRules.refillDay);
   if (Number.isInteger(dayIdx) && dayIdx >= 0 && dayIdx <= 6) active.unshift(`ביקור ${DAYS[dayIdx]}`);
+  if (manualOnly) {
+    // במצב ידני משכורות וחגים לא נכנסים לחישוב - לא מציגים אותם בתקציר
+    for (let i = active.length - 1; i >= 0; i--) if (!active[i].startsWith("ביקור ") && !active[i].startsWith("תוספת ")) active.splice(i, 1);
+    active.unshift("✋ ידני");
+  }
+  document.querySelectorAll(".chip-btn[data-calc-mode]").forEach((b) => b.classList.toggle("active", (b.getAttribute("data-calc-mode") === "manual") === manualOnly));
+  const bar = document.querySelector(".rules-bar");
+  if (bar) bar.classList.toggle("manual-on", manualOnly);
+  const cmNote = document.getElementById("calcModeNote");
+  if (cmNote) cmNote.textContent = manualOnly
+    ? "ההטענה לפי היעד שקבעת לכל מסוף (ותוספת באחוזים אם בחרת), בלי תוספות של משכורות, קצבאות או חגים. נשאר כך עד שתחזור לאוטומטי."
+    : "היעד של כל מסוף, ועליו תוספות לפי התאריך: משכורות, קצבאות וחגים לפי מגזר.";
   // תקציר ההתאמות הפעילות בכותרת המקופלת
   const sum = document.getElementById("rulesSummary");
   if (sum) {
@@ -553,6 +566,20 @@ function nextVisitDay() {
   return today;
 }
 
+// מצב ידני: היעד שהמפיץ קבע (ותוספת באחוזים שבחר) - בלי תוספות משכורות/קצבאות, חגים ומגזרים. נשמר עד שמשנים
+let manualOnly = false;
+
+function setManualOnly(on, save) {
+  manualOnly = !!on;
+  try { localStorage.setItem(`atm_manual_${dataUid}`, manualOnly ? "1" : "0"); } catch (e) { /* ignore */ }
+  if (save && userRole === "owner" && dataUid && subscriptionValid) {
+    db.collection("distributors").doc(dataUid).collection("settings").doc("route")
+      .set({ calcModes: { manualOnly } }, { merge: true })
+      .catch((err) => console.warn("save manual mode failed:", err && err.code));
+  }
+  applyAutoRules();
+}
+
 let rulesOverride = null; // { date, refillDay, monthPeriod, jewishMode, arabMode }
 let routeDays = [0, 2, 4];
 
@@ -581,7 +608,7 @@ function applyAutoRules() {
     note.textContent = (ov
       ? `נבחר ידנית לביקור ב-${shownIso}. בתאריך הבא החישוב יחזור לברירת המחדל.`
       : `ביקור ב-${shownIso}: יום ותקופה בחודש נבחרו לפי התאריך. חגים ותוספת באחוזים - בחירה ידנית.`)
-      + (hint ? ` 💡 בתאריך הזה: ${hint} - אפשר לבחור ידנית למטה.` : "");
+      + (hint && !manualOnly ? ` 💡 בתאריך הזה: ${hint} - אפשר לבחור ידנית למטה.` : "");
   }
   syncRuleChipButtons();
   updateStatsAndList(currentTerminals);
@@ -1169,6 +1196,11 @@ window.toggleCompleted = async function (terminalId) {
 document.querySelector(".rules-bar").addEventListener("click", (e) => {
   const btn = e.target.closest(".chip-btn");
   if (!btn) return;
+  if (btn.hasAttribute("data-calc-mode")) {
+    if (userRole === "driver") return;
+    setManualOnly(btn.getAttribute("data-calc-mode") === "manual", true);
+    return;
+  }
   const grp = btn.getAttribute("data-rule-group");
   const val = btn.getAttribute("data-rule-val");
   if (grp === "refillDay") {
@@ -1242,6 +1274,9 @@ function bindUserListeners(uid) {
     let local = null;
     try { local = JSON.parse(localStorage.getItem(`atm_rules_${uid}`) || "null"); } catch (e) { /* ignore */ }
     const remote = data.calcModes && data.calcModes.date ? data.calcModes : null;
+    let localManual = null;
+    try { localManual = localStorage.getItem(`atm_manual_${uid}`); } catch (e) { /* ignore */ }
+    manualOnly = data.calcModes && typeof data.calcModes.manualOnly === "boolean" ? data.calcModes.manualOnly : localManual === "1";
     rulesOverride = [remote, local].filter(Boolean).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0] || null;
     renderRefillDayChips();
     applyAutoRules();
