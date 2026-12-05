@@ -635,6 +635,12 @@
     .dw-row { display: grid; grid-template-columns: 52px 1fr 80px; align-items: center; gap: 8px; font-size: 0.86rem; }
     .dw-row .bar { margin: 0; height: 10px; }
     .dw-row b { text-align: left; font-variant-numeric: tabular-nums; }
+    .calc-mode-seg { display: grid; grid-template-columns: 1fr 1fr; border: 1px solid var(--border); border-radius: 12px; overflow: hidden; background: #f8fafc; }
+    .calc-mode-btn { border: 0; border-radius: 0; background: transparent; padding: 10px 6px; font-weight: 700; color: var(--muted); min-height: 44px; }
+    .calc-mode-btn.active { background: var(--primary); color: #fff; }
+    .calc-mode-btn.active::before { content: "✓ "; }
+    .calc-mode-now { color: var(--primary); }
+    .rules-bar.manual-on .calc-mode-now { color: #b45309; }
     .rules-bar.manual-on .auto-only { display: none !important; }
     .link-btn { background: none; border: 0; padding: 0; color: var(--primary, #2563eb); text-decoration: underline; font: inherit; cursor: pointer; }
 
@@ -1151,10 +1157,10 @@
         <summary><span>⚙️ התאמות לחישוב ההטענה</span> <span id="rulesSummary" class="rules-summary">רגיל</span></summary>
         <div class="rules-bar">
           <div class="rule-row">
-            <span class="rule-group-label">אופן החישוב</span>
-            <div class="rule-chips">
-              <button type="button" class="chip-btn" data-calc-mode="auto">🤖 אוטומטי</button>
-              <button type="button" class="chip-btn" data-calc-mode="manual">✋ ידני - לפי ההחלטה שלי</button>
+            <span class="rule-group-label">אופן החישוב · <b id="calcModeNow" class="calc-mode-now"></b></span>
+            <div class="calc-mode-seg" role="radiogroup" aria-label="אופן החישוב">
+              <button type="button" class="calc-mode-btn" role="radio" data-calc-mode="auto">🤖 אוטומטי</button>
+              <button type="button" class="calc-mode-btn" role="radio" data-calc-mode="manual">✋ ידני</button>
             </div>
             <div id="calcModeNote" class="status-note" style="font-size:0.78rem;"></div>
           </div>
