@@ -396,10 +396,10 @@ function calcLoadAmountILS(balance, targetK) {
   const targetAmount = Number(targetK) * 1000;
   const currentBal = Number(balance ?? 0);
   const rawDiff = Math.max(0, targetAmount - currentBal);
-  // חוסר קטן של עד 20 שטרות של 100 (2,000 ₪) - לא מטעינים. מ-21 שטרות ומעלה - מעגלים ל-5K, תמיד כלפי מעלה
-  // (המפיץ מגיע עם חבילות של 5K ו-10K מהבנק, וכך המסוף לא נשאר מתחת ליעד)
+  // המפיץ מגיע עם חבילות של 5K ו-10K מהבנק ולא סופר שטרות. חוסר של עד 20 שטרות של 100 (2,000 ₪) מתחת ליעד
+  // מותר: מטעינים את מספר החבילות הקטן ביותר שאחריו חסרים עד 20 שטרות. אם חסר יותר - חבילה נוספת (כלפי מעלה)
   if (rawDiff <= SMALL_SHORTFALL_ILS) return 0;
-  const roundedTo5k = Math.ceil(rawDiff / 5000) * 5000;
+  const roundedTo5k = Math.ceil((rawDiff - SMALL_SHORTFALL_ILS) / 5000) * 5000;
   return roundedTo5k > 0 ? roundedTo5k : 5000;
 }
 
