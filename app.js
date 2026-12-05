@@ -585,6 +585,7 @@ function setManualOnly(on, save) {
       .catch((err) => console.warn("save manual mode failed:", err && err.code));
   }
   applyAutoRules();
+  if (!manualOnly) { autoFillTried.clear(); fillMissingTargets(); }
 }
 
 let rulesOverride = null; // { date, refillDay, monthPeriod, jewishMode, arabMode }
@@ -1134,7 +1135,8 @@ window.openEditTargetModal = async function (terminalId) {
     if (trimmed === "") {
       // חזרה לחישוב: מבטלים את הנעילה; היעד לפי יום יחושב מחדש בעדכון הבא או בלחיצה על "החל"
       await ref.set({ baseTargetK: null, manualTarget: false, targetByDay: firebase.firestore.FieldValue.delete() }, { merge: true });
-      showToast("היעד הידני בוטל. היעד יחושב מחדש בלחיצה על \"החל יעדים לפי יום ביקור\" או בעדכון השבועי.");
+      autoFillTried.delete(String(terminalId));
+      showToast(manualOnly ? "היעד נמחק. במצב ✋ ידני לא יחושב יעד למסוף הזה." : "היעד נמחק. מחשב יעד אוטומטי לפי הנתונים...");
       return;
     }
     const parsedK = Number(trimmed);
@@ -1277,6 +1279,7 @@ function bindUserListeners(uid) {
     routeLoaded = true;
     planAutoTried = false;
     setTimeout(maybeAutoApplyPlan, 0);
+    setTimeout(fillMissingTargets, 0);
     renderDaysSelector(routeDays);
     let local = null;
     try { local = JSON.parse(localStorage.getItem(`atm_rules_${uid}`) || "null"); } catch (e) { /* ignore */ }
@@ -1338,6 +1341,7 @@ function bindUserListeners(uid) {
     updateStatsAndList(currentTerminals);
     unhideLegacyTerminals();
     maybeAutoApplyPlan();
+    setTimeout(fillMissingTargets, 0);
   }, (err) => {
     if (err && err.code === "permission-denied" && userRole === "driver") {
       document.getElementById("terminalsList").innerHTML =
@@ -3221,6 +3225,7 @@ function renderPlanActions(plan) {
 
 document.getElementById("applyPlanBtn").addEventListener("click", applyPlanTargets);
 document.getElementById("clearPlanBtn").addEventListener("click", clearPlanTargets);
+document.getElementById("clearAllTargetsBtn").addEventListener("click", clearAllTargets);
 document.getElementById("planAutoInput").addEventListener("change", async (e) => {
   if (!guardManage()) { e.target.checked = !e.target.checked; return; }
   const enable = e.target.checked;
@@ -3346,9 +3351,76 @@ async function maybeAutoApplyPlan() {
   }
 }
 
-async function writeDayTargets(build, doneMsg, quiet) {
+// מסוף בלי שום יעד (לא כללי, לא לפי יום ולא ידני)
+function hasNoTarget(t) {
+  if (!t || t.manualTarget) return false;
+  const raw = t.baseTargetK;
+  if (raw !== null && raw !== undefined && raw !== "" && Number.isFinite(Number(raw))) return false;
+  return !(t.targetByDay && typeof t.targetByDay === "object" && Object.keys(t.targetByDay).length);
+}
+
+// מסוף שנמחק לו היעד (או מסוף חדש) מקבל לבד את היעד המחושב - במצב אוטומטי בלבד
+const autoFillTried = new Set();
+let autoFillBusy = false;
+async function fillMissingTargets() {
+  if (autoFillBusy || manualOnly || !routeLoaded || !currentTerminals.length) return;
+  if (!canImportHistory() || !subscriptionValid || userRole !== "owner") return;
+  const missing = currentTerminals.filter((t) => hasNoTarget(t) && !autoFillTried.has(String(t.id)));
+  if (!missing.length) return;
+  autoFillBusy = true;
+  missing.forEach((t) => autoFillTried.add(String(t.id)));
+  try {
+    const days = await loadHistoryDays(false);
+    const plan = computePlan(days, currentTerminals);
+    if (!plan || !plan.rd.length) return;
+    lastPlan = plan;
+    const ids = new Set(missing.map((t) => String(t.id)));
+    await writeDayTargets((r) => {
+      const map = {};
+      r.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
+      return map;
+    }, (n) => `🤖 חושב יעד אוטומטי ל-${n} מסופים שלא היה להם יעד`, true, ids);
+  } catch (err) {
+    console.warn("auto fill targets:", err && err.code);
+  } finally {
+    autoFillBusy = false;
+  }
+}
+
+// מחיקת כל היעדים בכל המסופים (כללי, לפי יום וידני)
+async function clearAllTargets() {
+  if (!guardManage() || !currentTerminals.length) return;
+  const msg = manualOnly
+    ? "למחוק את היעדים של כל המסופים?\nאתה במצב ✋ ידני - אחרי המחיקה לא יחושב יעד עד שתקבע יעד לכל מסוף או תעבור לאוטומטי."
+    : "למחוק את היעדים של כל המסופים (גם ידניים)?\nמיד אחרי המחיקה האתר יחשב לכל מסוף יעד חדש לפי הנתונים.";
+  if (!confirm(msg)) return;
+  const del = firebase.firestore.FieldValue.delete();
+  const commit = (withPct) => {
+    const batch = db.batch();
+    currentTerminals.forEach((t) => {
+      const data = { baseTargetK: null, manualTarget: false, targetByDay: del };
+      if (withPct) data.periodPct = del;
+      batch.update(db.collection("distributors").doc(dataUid).collection("terminals").doc(String(t.id)), data);
+    });
+    return batch.commit();
+  };
+  try {
+    try {
+      await commit(true);
+    } catch (err) {
+      if (!err || err.code !== "permission-denied") throw err;
+      await commit(false);
+    }
+    autoFillTried.clear();
+    showToast(manualOnly ? `🗑️ נמחקו היעדים ב-${currentTerminals.length} מסופים` : `🗑️ נמחקו היעדים ב-${currentTerminals.length} מסופים. מחשב יעדים חדשים...`);
+  } catch (err) {
+    alert(errorHe(err, "המחיקה נכשלה"));
+  }
+}
+
+async function writeDayTargets(build, doneMsg, quiet, onlyIds) {
   // מסוף עם יעד ידני (🔒) לא משתנה בהחלה ובעדכון האוטומטי
-  const ok = lastPlan ? lastPlan.rows.filter((r) => r.enough && !r.t.manualTarget) : [];
+  const ok = lastPlan ? lastPlan.rows.filter((r) => r.enough && !r.t.manualTarget && (!onlyIds || onlyIds.has(String(r.t.id)))) : [];
   if (!ok.length) return false;
   // יחד עם היעדים נשמרת גם תוספת המשכורות/קצבאות של המסוף עצמו. אם חוקי Firestore עוד לא מאפשרים
   // את השדה הזה - שומרים רק את היעדים, והחישוב משתמש בינתיים באחוז של כל הקו

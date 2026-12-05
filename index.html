@@ -641,6 +641,7 @@
     .calc-mode-btn.active::before { content: "✓ "; }
     .calc-mode-now { color: var(--primary); }
     .rules-bar.manual-on .calc-mode-now { color: #b45309; }
+    .btn-danger-soft { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 12px; padding: 10px; font-weight: 700; min-height: 44px; }
     .rules-bar.manual-on .auto-only { display: none !important; }
     .link-btn { background: none; border: 0; padding: 0; color: var(--primary, #2563eb); text-decoration: underline; font: inherit; cursor: pointer; }
 
@@ -1068,6 +1069,7 @@
               <label class="rep-switch" for="planAutoInput"><input id="planAutoInput" type="checkbox" /> עדכון אוטומטי פעם בשבוע</label>
               <button id="clearPlanBtn" type="button" class="link-btn">בטל יעדים לפי יום</button>
             </div>
+            <button id="clearAllTargetsBtn" type="button" class="btn-danger-soft" style="margin-top:10px;width:100%;">🗑️ מחק את כל היעדים בכל המסופים</button>
             <p id="planAutoNote" class="rep-hint" style="margin:4px 0 0;"></p>
           </div>
 
