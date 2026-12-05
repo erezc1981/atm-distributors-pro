@@ -2951,20 +2951,27 @@ async function loadHistoryDays(force) {
     ref.collection("daily").where("date", ">=", localIsoDate(since)).orderBy("date").get().catch(() => null)
   ]);
   const days = new Map();
-  const put = (date, terms) => {
+  const fromFile = new Set(); // "date|tid" שהגיעו מדוחות שהועלו (נתוני החברה - מדויקים)
+  const put = (date, terms, engine) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !terms || typeof terms !== "object") return;
     const row = days.get(date) || {};
     Object.entries(terms).forEach(([tid, v]) => {
-      row[tid] = { tx: Number(v && v.tx) || 0, withdrawn: Number(v && v.withdrawn) || 0 };
+      if (engine && fromFile.has(`${date}|${tid}`)) return; // הדוח שהועלה גובר על מה שהמנוע אסף
+      const entry = { tx: Number(v && v.tx) || 0, withdrawn: Number(v && v.withdrawn) || 0 };
+      // המנוע מחשב משיכות מהירידה ביתרה בין סנכרונים. ביום שהמסוף הוטען העלייה מסתירה את המשיכות,
+      // כך שהיום נראה כמעט בלי משיכות - יום כזה לא נכנס לחישוב היעדים
+      if (engine && Number(v && v.loadedEst) > 0) entry.unreliable = true;
+      if (!engine) fromFile.add(`${date}|${tid}`);
+      row[tid] = entry;
     });
     days.set(date, row);
   };
-  hist.docs.forEach((doc) => Object.entries((doc.data() || {}).days || {}).forEach(([date, terms]) => put(date, terms)));
+  hist.docs.forEach((doc) => Object.entries((doc.data() || {}).days || {}).forEach(([date, terms]) => put(date, terms, false)));
   const today = localIsoDate(new Date());
   if (daily) {
     daily.docs.forEach((doc) => {
       const d = doc.data() || {};
-      if (d.date && d.date < today) put(d.date, d.terminals); // רק ימים שהסתיימו; המנוע גובר על הייבוא באותו יום
+      if (d.date && d.date < today) put(d.date, d.terminals, true); // רק ימים שהסתיימו
     });
   }
   historyCache = { uid: dataUid, at: Date.now(), days };
@@ -2996,6 +3003,7 @@ function computePlan(days, terminals) {
     let allN = 0;
     windowDates.forEach((d) => {
       if (d < first || isPlanSpecialDate(d)) return;
+      if ((days.get(d)[tid] || {}).unreliable) return; // יום הטענה שנמדד רק מהיתרה - לא אמין
       const v = (days.get(d)[tid] || {}).withdrawn || 0; // יום בלי שורה = בלי משיכות
       const w = weekdayOf(d);
       sums[w] += v; counts[w] += 1; allSum += v; allN += 1;
@@ -3006,7 +3014,7 @@ function computePlan(days, terminals) {
     // מסוף בעלייה: אם ב-4 השבועות האחרונים הממוצע גבוה ב-15% ומעלה מ-13 השבועות - הצפי עולה לרמה החדשה (רק כלפי מעלה)
     const recentFrom = localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - 27 * 864e5));
     // ימי תקלה (0 משיכות ביום שבו המסוף בדרך כלל עובד) לא נכנסים - אחרת יומיים בלי תקשורת נראים כמו ירידה
-    const goodDay = (d) => d >= first && !isPlanSpecialDate(d);
+    const goodDay = (d) => d >= first && !isPlanSpecialDate(d) && !(days.get(d)[tid] || {}).unreliable;
     const valW = (d) => ({ v: (days.get(d)[tid] || {}).withdrawn || 0, w: weekdayOf(d) });
     const notOutage = (x) => !(x.v === 0 && baseAvg[x.w] >= overall * 0.3);
     const recent = windowDates.filter((d) => d >= recentFrom && goodDay(d)).map(valW).filter(notOutage).map((x) => x.v);
@@ -3031,7 +3039,7 @@ function computePlan(days, terminals) {
       const r = weekdayOf(d);
       if (d < first || !rd.includes(r)) return;
       const span = Array.from({ length: nextRouteGap(r, rd) }, (_, k) => localIsoDate(new Date(Date.parse(d + "T12:00:00") + k * 864e5)));
-      if (span.some((x) => x > lastDate || !days.has(x) || isPlanSpecialDate(x))) return;
+      if (span.some((x) => x > lastDate || !days.has(x) || isPlanSpecialDate(x) || (days.get(x)[tid] || {}).unreliable)) return;
       const e = spanExpected(r);
       if (e > 0) ratios.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0) / e);
     });
@@ -3309,7 +3317,7 @@ async function syncPeriodPct(learned) {
 
 // ---------- עדכון אוטומטי של היעדים לפי יום (פעם בשבוע) ----------
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 4; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 5; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
