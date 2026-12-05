@@ -635,6 +635,7 @@
     .dw-row { display: grid; grid-template-columns: 52px 1fr 80px; align-items: center; gap: 8px; font-size: 0.86rem; }
     .dw-row .bar { margin: 0; height: 10px; }
     .dw-row b { text-align: left; font-variant-numeric: tabular-nums; }
+    .rules-bar.manual-on .auto-only { display: none !important; }
     .link-btn { background: none; border: 0; padding: 0; color: var(--primary, #2563eb); text-decoration: underline; font: inherit; cursor: pointer; }
 
     /* ===== חלון תשלום ===== */
@@ -1150,6 +1151,14 @@
         <summary><span>⚙️ התאמות לחישוב ההטענה</span> <span id="rulesSummary" class="rules-summary">רגיל</span></summary>
         <div class="rules-bar">
           <div class="rule-row">
+            <span class="rule-group-label">אופן החישוב</span>
+            <div class="rule-chips">
+              <button type="button" class="chip-btn" data-calc-mode="auto">🤖 אוטומטי</button>
+              <button type="button" class="chip-btn" data-calc-mode="manual">✋ ידני - לפי ההחלטה שלי</button>
+            </div>
+            <div id="calcModeNote" class="status-note" style="font-size:0.78rem;"></div>
+          </div>
+          <div class="rule-row">
             <span class="rule-group-label">יום הטענה</span>
             <div class="rule-chips">
               <span id="refillDayChips" class="rule-chips"></span>
@@ -1165,7 +1174,7 @@
               <label class="pct-field">אחר: <input id="extraPctInput" aria-label="תוספת באחוזים, ערך אחר" type="number" inputmode="numeric" step="5" min="-90" max="300" placeholder="0" />%</label>
             </div>
           </div>
-          <div class="rule-row">
+          <div class="rule-row auto-only">
             <span class="rule-group-label">תקופה בחודש</span>
             <div class="rule-chips">
               <button type="button" class="chip-btn active" data-rule-group="monthPeriod" data-rule-val="regular">רגיל</button>
@@ -1173,7 +1182,7 @@
               <button type="button" class="chip-btn" data-rule-group="monthPeriod" data-rule-val="allowances">קצבאות (26–29)</button>
             </div>
           </div>
-          <div class="rule-row">
+          <div class="rule-row auto-only">
             <span id="jewishCountLabel" class="rule-group-label">מגזר יהודי (0)</span>
             <div class="rule-chips">
               <button type="button" class="chip-btn active" data-rule-group="jewishMode" data-rule-val="regular">רגיל</button>
@@ -1182,7 +1191,7 @@
               <button type="button" class="chip-btn" data-rule-group="jewishMode" data-rule-val="yom_kippur">יום כיפור −75%</button>
             </div>
           </div>
-          <div class="rule-row">
+          <div class="rule-row auto-only">
             <span id="arabCountLabel" class="rule-group-label">מגזר ערבי (0)</span>
             <div class="rule-chips">
               <button type="button" class="chip-btn active" data-rule-group="arabMode" data-rule-val="regular">רגיל</button>
@@ -1192,7 +1201,7 @@
               <button type="button" class="chip-btn" data-rule-group="arabMode" data-rule-val="ramadan">רמדאן +10%</button>
             </div>
           </div>
-          <div id="mixedRuleRow" class="rule-row hidden">
+          <div id="mixedRuleRow" class="rule-row auto-only hidden">
             <span id="mixedCountLabel" class="rule-group-label">יהודי + ערבי (0)</span>
             <div class="rule-chips">
               <button type="button" class="chip-btn active" data-rule-group="mixedMode" data-rule-val="regular">רגיל</button>
@@ -1205,7 +1214,7 @@
               <button type="button" class="chip-btn" data-rule-group="mixedMode" data-rule-val="ramadan">רמדאן +10%</button>
             </div>
           </div>
-          <p class="status-note" style="margin:2px 0 0;">בערב חג ובחג יהודי (כשנבחרו למעלה) מסופים במגזר הערבי מקבלים +30%, כי שם המשיכות עולות בחגים.
+          <p class="status-note auto-only" style="margin:2px 0 0;">בערב חג ובחג יהודי (כשנבחרו למעלה) מסופים במגזר הערבי מקבלים +30%, כי שם המשיכות עולות בחגים.
             למסופים "יהודי + ערבי" המועד נבחר לבד לפי תאריך הביקור (חגים של שני המגזרים). הורדה שם היא בחצי, כי הלקוחות מהמגזר השני ממשיכים למשוך.</p>
         </div>
       </details>
