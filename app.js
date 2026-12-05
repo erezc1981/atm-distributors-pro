@@ -438,7 +438,14 @@ function syncRuleChipButtons() {
     for (let i = active.length - 1; i >= 0; i--) if (!active[i].startsWith("ביקור ") && !active[i].startsWith("תוספת ")) active.splice(i, 1);
     active.unshift("✋ ידני");
   }
-  document.querySelectorAll(".chip-btn[data-calc-mode]").forEach((b) => b.classList.toggle("active", (b.getAttribute("data-calc-mode") === "manual") === manualOnly));
+  document.querySelectorAll("[data-calc-mode]").forEach((b) => {
+    const on = (b.getAttribute("data-calc-mode") === "manual") === manualOnly;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+  const now = document.getElementById("calcModeNow");
+  if (now) now.textContent = manualOnly ? "המצב עכשיו: ✋ ידני" : "המצב עכשיו: 🤖 אוטומטי";
+  if (!manualOnly) active.unshift("🤖 אוטומטי");
   const bar = document.querySelector(".rules-bar");
   if (bar) bar.classList.toggle("manual-on", manualOnly);
   const cmNote = document.getElementById("calcModeNote");
@@ -448,8 +455,8 @@ function syncRuleChipButtons() {
   // תקציר ההתאמות הפעילות בכותרת המקופלת
   const sum = document.getElementById("rulesSummary");
   if (sum) {
-    sum.textContent = active.length ? active.join(" · ") : "רגיל";
-    sum.classList.toggle("rules-active", active.some((a) => !a.startsWith("ביקור ") || a.includes("%")));
+    sum.textContent = active.join(" · ");
+    sum.classList.toggle("rules-active", active.some((a) => a !== "🤖 אוטומטי" && (!a.startsWith("ביקור ") || a.includes("%"))));
   }
 }
 
@@ -1194,7 +1201,7 @@ window.toggleCompleted = async function (terminalId) {
 
 // לחיצה על התאמת חישוב: נשמרת לתאריך הביקור (ומתאפסת לבד בתאריך הבא)
 document.querySelector(".rules-bar").addEventListener("click", (e) => {
-  const btn = e.target.closest(".chip-btn");
+  const btn = e.target.closest(".chip-btn, [data-calc-mode]");
   if (!btn) return;
   if (btn.hasAttribute("data-calc-mode")) {
     if (userRole === "driver") return;
