@@ -499,6 +499,17 @@ function isHarediRestNow(now = new Date()) {
   const tomorrow = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
   return now.getHours() >= HAREDI_REST_FROM_HOUR && isRestDate(tomorrow);
 }
+// זמן התקשורת האחרונה לפי כספונט: היום - רק שעה; אחרת - תאריך ושעה
+function commTimeLabel(ms) {
+  const d = new Date(ms);
+  const time = d.toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" });
+  const now = new Date();
+  if (d.toDateString() === now.toDateString()) return time;
+  const y = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1);
+  if (d.toDateString() === y.toDateString()) return `אתמול ${time}`;
+  return `${d.toLocaleDateString("he-IL", { day: "2-digit", month: "2-digit" })} ${time}`;
+}
+
 // חצות שבה הסתיימה השבת/החג האחרונים (כדי לא לספור את זמן המנוחה כ"אין תקשורת")
 function lastRestEndMs(now = new Date()) {
   for (let i = 1; i <= 10; i++) {
@@ -829,6 +840,7 @@ function renderTerminalCard(t, index) {
         ${techOpen ? `<button type="button" class="chip chip-tech" title="לחץ לסגירת הקריאה" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 קריאה לטכנאי פתוחה מ-${hhmm(techAt)}${t.techCallBy ? " · " + escapeHtml(t.techCallBy) : ""}</button>` : ""}
         ${!onRoute ? `<span class="chip chip-route-off">📅 לא בקו היום · ביקור הבא: ${DAYS[nextVisitDayFor(t)]}</span>` : hasOwnVisitDays(t) ? `<span class="chip chip-muted">📅 ביקור: ${terminalDays(t).map((d) => DAYS[d]).join(", ")}</span>` : ""}
         <span class="chip chip-tx">🧾 ${formatAmountILS(txMidnight)} עסקאות מחצות</span>
+        ${lastComm > 0 && !noComm && !isHidden ? `<span class="chip chip-comm" title="תקשורת אחרונה לפי כספונט">📡 תקשורת ${commTimeLabel(lastComm)}</span>` : ""}
       </div>
       ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ תקלה: ${faultWhy}</span></div>` : ""}
       ${noteText ? `<button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button>` : ""}
