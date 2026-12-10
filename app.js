@@ -2713,9 +2713,23 @@ function periodStartOf(start, n, ym) {
 function feeText(f, tx) {
   if (!f || !(Number(f.rate) > 0)) return "לא הוגדר הסכם";
   const n = feeFreq(f);
-  return f.kind === "perTx"
+  return (f.kind === "perTx"
     ? `₪${formatAmountILS(Number(f.rate))} לעסקה × ${formatAmountILS(tx)}${n > 1 ? ` · ${OWNER_PAY_FREQ[n]}` : ""}`
-    : `₪${formatAmountILS(Number(f.rate))} ${OWNER_PAY_PER[n]}`;
+    : `₪${formatAmountILS(Number(f.rate))} ${OWNER_PAY_PER[n]}`)
+    + (feeVatType(f) === "licensed" ? ` + מע"מ ${OWNER_VAT_PCT}%` : "");
+}
+// מע"מ: בעל עסק "עוסק מורשה" מוציא חשבונית מס - משלמים לו את הסכום + מע"מ, והמפיץ (עוסק מורשה) מקזז אותו
+const OWNER_VAT_PCT = 18;
+const OWNER_VAT_TYPES = { licensed: "עוסק מורשה", exempt: "עוסק פטור", none: "ללא קבלה" };
+function feeVatType(f) {
+  return f && OWNER_VAT_TYPES[f.vat] ? f.vat : "exempt";
+}
+function vatOf(f, base) {
+  return feeVatType(f) === "licensed" ? Math.round(base * OWNER_VAT_PCT / 100) : 0;
+}
+// המע"מ שבתוך תשלום ששולם לעוסק מורשה
+function vatInPaid(f, amount) {
+  return feeVatType(f) === "licensed" ? Math.round(amount * OWNER_VAT_PCT / (100 + OWNER_VAT_PCT)) : 0;
 }
 function feeDue(f, tx) {
   if (!f || !(Number(f.rate) > 0)) return 0;
@@ -2785,7 +2799,7 @@ async function loadOwnerPayments() {
         for (let i = p; i < p + n && i <= cur; i++) n2 += tx[`${tid}|${idxYm(i)}`] || 0;
         const mo = idxYm(p);
         const d = dueIdx(p);
-        return { month: mo, n, label: periodLabel(mo, n), dueMonth: idxYm(d), future: d > cur, tx: n2, due: feeDue(f, n2),
+        return { month: mo, n, label: periodLabel(mo, n), dueMonth: idxYm(d), future: d > cur, tx: n2, base: feeDue(f, n2), vat: vatOf(f, feeDue(f, n2)), due: feeDue(f, n2) + vatOf(f, feeDue(f, n2)),
           pay: (paid[tid] || {})[mo] || null, noData: n2 === 0, current: cur >= p && cur < p + n };
       };
       // התקופות שמועד התשלום שלהן נופל בחודשים שנבחרו
@@ -2852,12 +2866,16 @@ function renderOwnerPayments() {
     table = `<tr><th colspan="4" class="op-cell"><div class="op-sum op-sum-head"><span>מסוף</span><span>לתשלום</span><span>שולם</span><span>יתרה</span></div></th></tr>${body}`;
   }
   const perTx = ownerPayRows.filter((r) => r.f && r.f.kind === "perTx");
+  const vatDue = ownerPayRows.reduce((a, r) => a + r.months.reduce((b, x) => b + (x.vat || 0), 0), 0);
+  const vatPaid = ownerPayRows.reduce((a, r) => a + r.months.reduce((b, x) => b + (x.pay ? vatInPaid(r.f, Number(x.pay.amount) || 0) : 0), 0), 0);
   out.innerHTML = `
     <div class="det-kpis">
       <div><span>לתשלום ${escapeHtml(period)}</span><b>₪${formatAmountILS(total)}</b></div>
       <div><span>שולם</span><b>₪${formatAmountILS(paidSum)}</b></div>
       <div><span>נשאר לשלם</span><b>₪${formatAmountILS(Math.max(0, total - paidSum))}</b></div>
       <div><span>מסופים עם יתרה</span><b>${open}</b></div>
+      ${vatDue || vatPaid ? `<div><span>מע"מ בתשלומים (עוסקים מורשים)</span><b>₪${formatAmountILS(vatDue)}</b></div>
+      <div><span>מע"מ לקיזוז - ממה ששולם</span><b>₪${formatAmountILS(vatPaid)}</b></div>` : ""}
     </div>
     ${ownerPayTo >= curMonth && perTx.length ? '<p class="rep-hint">⚠️ התקופה הנוכחית עוד לא נגמרה - הסכום לפי עסקאות יגדל עד סוף התקופה.</p>' : ""}
     <p class="rep-hint">לכל מסוף התדירות שלו (חודשי / רבעוני / חצי שנתי / שנתי). מוצגים התשלומים שמועד התשלום שלהם נופל בחודשים שנבחרו: מראש = בתחילת התקופה, בדיעבד = בחודש שאחרי סוף התקופה.</p>
@@ -2881,6 +2899,7 @@ function openOwnerPayEdit(tid, month) {
   document.getElementById("opFreq").value = String(feeFreq(f));
   document.getElementById("opStart").value = row.start;
   document.getElementById("opTiming").value = row.arrears ? "arrears" : "advance";
+  document.getElementById("opVat").value = feeVatType(f);
   document.getElementById("opOwner").value = f.owner || "";
   document.getElementById("opPhone").value = f.phone || "";
   document.getElementById("opKind").value = f.kind === "perTx" ? "perTx" : "fixed";
@@ -2911,7 +2930,8 @@ function syncOwnerPayFields() {
   document.getElementById("opPayFields").classList.toggle("hidden", !document.getElementById("opPaid").checked);
   const kind = document.getElementById("opKind").value;
   const n = Number(document.getElementById("opFreq").value) || 1;
-  document.getElementById("opRateLabel").textContent = kind === "perTx" ? "₪ לכל עסקה" : `₪ ${OWNER_PAY_PER[n] || "לחודש"}`;
+  document.getElementById("opRateLabel").textContent = (kind === "perTx" ? "₪ לכל עסקה" : `₪ ${OWNER_PAY_PER[n] || "לחודש"}`)
+    + (document.getElementById("opVat").value === "licensed" ? ' (לפני מע"מ)' : "");
 }
 
 function renderReceiptBox(rc) {
@@ -3010,6 +3030,7 @@ async function saveOwnerPayment() {
     phone: document.getElementById("opPhone").value.trim().slice(0, 20),
     freq: Number(document.getElementById("opFreq").value) || 1,
     timing: document.getElementById("opTiming").value === "arrears" ? "arrears" : "advance",
+    vat: OWNER_VAT_TYPES[document.getElementById("opVat").value] ? document.getElementById("opVat").value : "exempt",
     start: /^\d{4}-\d{2}$/.test(document.getElementById("opStart").value) ? document.getElementById("opStart").value : ownerPayEdit.defStart
   };
   // אם שונו התדירות או תחילת ההסכם - התשלום נרשם לתקופה החדשה שהחודש הזה נופל בה
@@ -3057,12 +3078,13 @@ async function saveOwnerPayment() {
 
 function exportOwnerPayments() {
   const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-  const lines = [["תקופה", "מסוף", "מזהה", "בעל העסק", "טלפון", "הסכם", "לתשלום", "שולם", "תאריך תשלום", "סוג תשלום", "אסמכתא", "קבלה", "הערה"].map(q).join(",")];
+  const lines = [["תקופה", "מסוף", "מזהה", "בעל העסק", "טלפון", "סוג עוסק", "הסכם", "לפני מע\"מ", "מע\"מ", "לתשלום", "שולם", "מע\"מ לקיזוז", "תאריך תשלום", "סוג תשלום", "אסמכתא", "קבלה", "הערה"].map(q).join(",")];
   ownerPayRows.forEach((r) => {
     r.months.forEach((x) => {
       const p = x.pay;
-      lines.push([x.label, r.t.name || r.tid, r.tid, r.f && r.f.owner, r.f && r.f.phone, feeText(r.f, x.tx), x.due || "",
-        p ? p.amount : "", p ? new Date(Number(p.paidAt)).toLocaleDateString("he-IL") : "", p ? OWNER_PAY_METHODS[p.method] || "" : "",
+      lines.push([x.label, r.t.name || r.tid, r.tid, r.f && r.f.owner, r.f && r.f.phone, OWNER_VAT_TYPES[feeVatType(r.f)], feeText(r.f, x.tx),
+        x.base || "", x.vat || "", x.due || "",
+        p ? p.amount : "", p ? vatInPaid(r.f, Number(p.amount) || 0) || "" : "", p ? new Date(Number(p.paidAt)).toLocaleDateString("he-IL") : "", p ? OWNER_PAY_METHODS[p.method] || "" : "",
         p ? p.ref : "", p && p.receiptId ? "יש" : "", p ? p.note : ""].map(q).join(","));
     });
   });
@@ -3114,6 +3136,7 @@ document.getElementById("ownerPayOutput").addEventListener("keydown", (e) => {
 document.getElementById("opPaid").addEventListener("change", syncOwnerPayFields);
 document.getElementById("opKind").addEventListener("change", syncOwnerPayFields);
 document.getElementById("opFreq").addEventListener("change", syncOwnerPayFields);
+document.getElementById("opVat").addEventListener("change", syncOwnerPayFields);
 document.getElementById("opReceiptInput").addEventListener("change", onReceiptPicked);
 document.getElementById("opSaveBtn").addEventListener("click", saveOwnerPayment);
 document.getElementById("opBackBtn").addEventListener("click", () => openSheet("ownerPayPanel"));
