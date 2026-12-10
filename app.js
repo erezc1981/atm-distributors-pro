@@ -2700,7 +2700,7 @@ const ymIdx = (ym) => { const [y, m] = ym.split("-").map(Number); return y * 12 
 const idxYm = (i) => `${Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`;
 function shortMonthHe(ym) {
   const [y, m] = ym.split("-").map(Number);
-  return new Date(y, m - 1, 1).toLocaleDateString("he-IL", { month: "short", year: "2-digit" });
+  return new Date(y, m - 1, 1).toLocaleDateString("he-IL", { month: "short", year: "numeric" });
 }
 function periodLabel(start, n) {
   return n === 1 ? monthLabelHe(start) : `${shortMonthHe(start)} – ${shortMonthHe(idxYm(ymIdx(start) + n - 1))}`;
