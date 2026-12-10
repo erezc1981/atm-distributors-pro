@@ -2749,7 +2749,7 @@ async function loadOwnerPayments() {
     const ref = ownerPayRef();
     const [feesSnap, paySnap, days] = await Promise.all([
       ref.collection("settings").doc("owner_pay").get(),
-      ref.collection("ownerPayments").where("month", ">=", idxYm(ymIdx(ownerPayFrom) - 11)).where("month", "<=", ownerPayTo).get(),
+      ref.collection("ownerPayments").where("month", ">=", idxYm(ymIdx(ownerPayFrom) - 12)).where("month", "<=", ownerPayTo).get(),
       loadHistoryDays(false).catch(() => new Map())
     ]);
     ownerFees = (feesSnap.exists && feesSnap.data().fees) || {};
@@ -2767,30 +2767,37 @@ async function loadOwnerPayments() {
       });
     });
     const A = ymIdx(ownerPayFrom);
-    const B = Math.min(ymIdx(ownerPayTo), ymIdx(curMonth));
+    const Bw = ymIdx(ownerPayTo);
+    const cur = ymIdx(curMonth);
     ownerPayRows = currentTerminals.map((t) => {
       const tid = String(t.id);
       const f = ownerFees[tid] || null;
       const n = feeFreq(f);
+      const arrears = Boolean(f && f.timing === "arrears");
       // תחילת ההסכם: מה שנקבע במסוף; אחרת החודש הראשון שהמסוף מופיע בנתונים
       const defStart = firstMonth[tid] || curMonth;
       const start = f && /^\d{4}-\d{2}$/.test(f.start || "") ? f.start : defStart;
       const s0 = ymIdx(start);
-      const ms = [];
-      // כל התקופות של המסוף שחופפות לחודשים שנבחרו (ולא לפני תחילת ההסכם ולא בעתיד)
-      for (let p = s0 + Math.max(0, Math.floor((A - s0) / n)) * n; p <= B; p += n) {
-        if (p + n - 1 < A || p < s0) continue;
+      // מועד התשלום של תקופה: מראש = בחודש הראשון שלה; בדיעבד = בחודש שאחרי סוף התקופה
+      const dueIdx = (p) => (arrears ? p + n : p);
+      const mkPeriod = (p) => {
         let n2 = 0;
-        for (let i = p; i < p + n && i <= ymIdx(curMonth); i++) n2 += tx[`${tid}|${idxYm(i)}`] || 0;
+        for (let i = p; i < p + n && i <= cur; i++) n2 += tx[`${tid}|${idxYm(i)}`] || 0;
         const mo = idxYm(p);
-        ms.push({ month: mo, n, label: periodLabel(mo, n), tx: n2, due: feeDue(f, n2), pay: (paid[tid] || {})[mo] || null,
-          noData: n2 === 0, current: ymIdx(curMonth) >= p && ymIdx(curMonth) < p + n });
-      }
+        const d = dueIdx(p);
+        return { month: mo, n, label: periodLabel(mo, n), dueMonth: idxYm(d), future: d > cur, tx: n2, due: feeDue(f, n2),
+          pay: (paid[tid] || {})[mo] || null, noData: n2 === 0, current: cur >= p && cur < p + n };
+      };
+      // התקופות שמועד התשלום שלהן נופל בחודשים שנבחרו
+      const ms = [];
+      let p = s0 + Math.max(0, Math.ceil((A - dueIdx(s0)) / n)) * n;
+      for (; dueIdx(p) <= Bw; p += n) if (dueIdx(p) >= A) ms.push(mkPeriod(p));
+      const next = mkPeriod(p); // התשלום הבא אחרי החודשים שנבחרו
       return {
-        t, tid, f, defStart, start, months: ms,
-        tx: ms.reduce((a, x) => a + x.tx, 0),
-        due: ms.reduce((a, x) => a + x.due, 0),
-        paid: ms.reduce((a, x) => a + (x.pay ? Number(x.pay.amount) || 0 : 0), 0),
+        t, tid, f, defStart, start, arrears, months: ms, next,
+        tx: ms.reduce((a2, x) => a2 + x.tx, 0),
+        due: ms.reduce((a2, x) => a2 + x.due, 0),
+        paid: ms.reduce((a2, x) => a2 + (x.pay ? Number(x.pay.amount) || 0 : 0), 0),
         pay: ms.length === 1 ? ms[0].pay : null
       };
     });
@@ -2816,24 +2823,24 @@ function renderOwnerPayments() {
   const period = single ? `ב${monthLabelHe(ownerPayFrom)}` : `${monthLabelHe(ownerPayFrom)} – ${monthLabelHe(ownerPayTo)}`;
   let table;
   if (single) {
-    const body = ownerPayRows.map((r) => `<tr class="op-row" data-tid="${escapeAttr(r.tid)}" data-month="${escapeAttr(r.months[0] ? r.months[0].month : ownerPayFrom)}" role="button" tabindex="0">
-      <td><b>${escapeHtml(r.t.name || r.tid)}</b><br><span class="plan-sub">${escapeHtml(OWNER_PAY_FREQ[feeFreq(r.f)])}${r.f && r.f.owner ? " · " + escapeHtml(r.f.owner) : ""}</span></td>
-      <td><span class="plan-sub">${escapeHtml(feeText(r.f, r.tx))}</span>${r.months[0] && r.months[0].n > 1 ? `<br><span class="plan-sub">תקופה: ${escapeHtml(r.months[0].label)}</span>` : ""}<br><b>${r.due ? "₪" + formatAmountILS(r.due) : "—"}</b></td>
-      <td>${ownerPayStatus(r.pay, r.due)}</td>
+    const body = ownerPayRows.map((r) => `<tr class="op-row" data-tid="${escapeAttr(r.tid)}" data-month="${escapeAttr(r.months[0] ? r.months[0].month : r.next.month)}" role="button" tabindex="0">
+      <td><b>${escapeHtml(r.t.name || r.tid)}</b><br><span class="plan-sub">${escapeHtml(OWNER_PAY_FREQ[feeFreq(r.f)])}${r.arrears ? " · בדיעבד" : " · מראש"}${r.f && r.f.owner ? " · " + escapeHtml(r.f.owner) : ""}</span></td>
+      <td><span class="plan-sub">${escapeHtml(feeText(r.f, r.tx))}</span>${r.months[0] && (r.months[0].n > 1 || r.arrears) ? `<br><span class="plan-sub">תקופה: ${escapeHtml(r.months[0].label)}</span>` : ""}<br><b>${r.due ? "₪" + formatAmountILS(r.due) : "—"}</b></td>
+      <td>${r.months.length ? ownerPayStatus(r.pay, r.due) : r.f && Number(r.f.rate) > 0 ? `<span class="plan-sub">התשלום הבא: ${escapeHtml(shortMonthHe(r.next.dueMonth))}<br>(${escapeHtml(r.next.label)})</span>` : '<span class="plan-sub">—</span>'}</td>
     </tr>`).join("");
     table = `<tr><th>מסוף</th><th>לתשלום</th><th>סטטוס</th></tr>${body}`;
   } else {
     const body = ownerPayRows.map((r) => {
       const rem = Math.max(0, r.due - r.paid);
       const lines = r.months.map((x) => `<button type="button" class="op-month" data-tid="${escapeAttr(r.tid)}" data-month="${x.month}">
-          <span>${escapeHtml(x.label)}${r.f && r.f.kind === "perTx" ? `<br><span class="plan-sub">${formatAmountILS(x.tx)} עסקאות</span>` : ""}</span>
+          <span>${escapeHtml(x.label)}<br><span class="plan-sub">לתשלום ב${escapeHtml(shortMonthHe(x.dueMonth))}${x.future ? " (עתידי)" : ""}${r.f && r.f.kind === "perTx" ? ` · ${formatAmountILS(x.tx)} עסקאות` : ""}</span></span>
           <span>${x.due ? "₪" + formatAmountILS(x.due) : "—"}</span>
           <span>${x.pay ? `<span class="op-paid">✓ ₪${formatAmountILS(Number(x.pay.amount) || 0)}${x.pay.receiptId ? " 📎" : ""}</span>` : x.due > 0 ? '<span class="op-open">לא שולם</span>' : ""}</span>
         </button>`).join("");
       return `<tr><td colspan="4" class="op-cell">
         <details class="op-details">
           <summary class="op-sum">
-            <span><b>${escapeHtml(r.t.name || r.tid)}</b><br><span class="plan-sub">${escapeHtml(OWNER_PAY_FREQ[feeFreq(r.f)])}${r.f && r.f.owner ? " · " + escapeHtml(r.f.owner) : ""}</span></span>
+            <span><b>${escapeHtml(r.t.name || r.tid)}</b><br><span class="plan-sub">${escapeHtml(OWNER_PAY_FREQ[feeFreq(r.f)])}${r.arrears ? " · בדיעבד" : " · מראש"}${r.f && r.f.owner ? " · " + escapeHtml(r.f.owner) : ""}</span></span>
             <span>₪${formatAmountILS(r.due)}</span>
             <span>₪${formatAmountILS(r.paid)}</span>
             <span class="${rem > 0 ? "op-open" : "op-paid"}">${rem > 0 ? "₪" + formatAmountILS(rem) : "✓"}</span>
@@ -2853,7 +2860,7 @@ function renderOwnerPayments() {
       <div><span>מסופים עם יתרה</span><b>${open}</b></div>
     </div>
     ${ownerPayTo >= curMonth && perTx.length ? '<p class="rep-hint">⚠️ התקופה הנוכחית עוד לא נגמרה - הסכום לפי עסקאות יגדל עד סוף התקופה.</p>' : ""}
-    <p class="rep-hint">לכל מסוף התדירות שלו (חודשי / רבעוני / חצי שנתי / שנתי). מוצגות התקופות של כל מסוף שנופלות בחודשים שנבחרו.</p>
+    <p class="rep-hint">לכל מסוף התדירות שלו (חודשי / רבעוני / חצי שנתי / שנתי). מוצגים התשלומים שמועד התשלום שלהם נופל בחודשים שנבחרו: מראש = בתחילת התקופה, בדיעבד = בחודש שאחרי סוף התקופה.</p>
     ${perTx.some((r) => r.months.some((x) => x.noData && x.month < curMonth)) ? '<p class="rep-hint">💡 בחודש שאין עליו נתוני עסקאות הסכום לפי עסקאות יוצא 0. אפשר להעלות את דוח החודש בדוחות ← העלאת דוחות עבר.</p>' : ""}
     <div class="plan-wrap"><table class="report-table op-table">${table}</table></div>
     <p class="rep-hint">${single ? "לחץ על מסוף כדי להגדיר את ההסכם עם בעל העסק ולרשום תשלום עם קבלה." : "לחץ על מסוף לפירוט לפי תקופה, ועל תקופה כדי לרשום עליה תשלום."}</p>`;
@@ -2862,8 +2869,9 @@ function renderOwnerPayments() {
 function openOwnerPayEdit(tid, month) {
   const row = ownerPayRows.find((x) => x.tid === String(tid));
   if (!row) return;
-  const m = row.months.find((x) => x.month === month) || row.months[row.months.length - 1];
-  if (!m) return;
+  // גם מסוף שאין לו תשלום בחודשים שנבחרו (למשל הסכם שמתחיל בעתיד) נפתח - לתשלום הבא שלו
+  const m = row.months.find((x) => x.month === month) || (row.next.month === month ? row.next : null)
+    || row.months[row.months.length - 1] || row.next;
   ownerPayMonth = m.month;
   const r = { ...row, tx: m.tx, due: m.due, pay: m.pay };
   const f = r.f || {};
@@ -2872,11 +2880,12 @@ function openOwnerPayEdit(tid, month) {
   ownerPayEdit = { tid: r.tid, receipt: null, receiptChanged: false, receiptId: p.receiptId || null, defStart: row.defStart };
   document.getElementById("opFreq").value = String(feeFreq(f));
   document.getElementById("opStart").value = row.start;
+  document.getElementById("opTiming").value = row.arrears ? "arrears" : "advance";
   document.getElementById("opOwner").value = f.owner || "";
   document.getElementById("opPhone").value = f.phone || "";
   document.getElementById("opKind").value = f.kind === "perTx" ? "perTx" : "fixed";
   document.getElementById("opRate").value = Number(f.rate) > 0 ? String(f.rate) : "";
-  document.getElementById("opTxNote").textContent = `עסקאות בתקופה ${m.label} לפי הנתונים: ${formatAmountILS(r.tx)}`;
+  document.getElementById("opTxNote").textContent = `תקופה ${m.label} · מועד תשלום: ${shortMonthHe(m.dueMonth)} · עסקאות לפי הנתונים: ${formatAmountILS(r.tx)}`;
   document.getElementById("opPaid").checked = Boolean(r.pay);
   document.getElementById("opAmount").value = r.pay ? String(p.amount) : r.due ? String(r.due) : "";
   document.getElementById("opMethod").value = p.method || f.method || "cash";
@@ -3000,6 +3009,7 @@ async function saveOwnerPayment() {
     owner: document.getElementById("opOwner").value.trim().slice(0, 60),
     phone: document.getElementById("opPhone").value.trim().slice(0, 20),
     freq: Number(document.getElementById("opFreq").value) || 1,
+    timing: document.getElementById("opTiming").value === "arrears" ? "arrears" : "advance",
     start: /^\d{4}-\d{2}$/.test(document.getElementById("opStart").value) ? document.getElementById("opStart").value : ownerPayEdit.defStart
   };
   // אם שונו התדירות או תחילת ההסכם - התשלום נרשם לתקופה החדשה שהחודש הזה נופל בה
