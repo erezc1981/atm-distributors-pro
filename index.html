@@ -643,6 +643,16 @@
     .calc-mode-now { color: var(--primary); }
     .rules-bar.manual-on .calc-mode-now { color: #b45309; }
     .btn-danger-soft { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 12px; padding: 10px; font-weight: 700; min-height: 44px; }
+    .op-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .op-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 0.82rem; color: var(--muted); font-weight: 700; }
+    .op-grid select { width: 100%; min-height: 48px; border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; background: var(--card); font: inherit; color: var(--text); }
+    @media (max-width: 380px) { .op-grid { grid-template-columns: 1fr; } }
+    .op-row { cursor: pointer; }
+    .op-row:hover, .op-row:focus-visible { background: #f8fafc; outline: 2px solid var(--primary); outline-offset: -2px; }
+    .op-paid { color: #15803d; font-weight: 800; }
+    .op-open { color: #b91c1c; font-weight: 800; }
+    .op-receipt-img { max-width: 100%; max-height: 180px; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
+    .op-receipt-img.zoomed { max-height: none; cursor: zoom-out; }
     .rules-bar.manual-on .auto-only { display: none !important; }
     .link-btn { background: none; border: 0; padding: 0; color: var(--primary, #2563eb); text-decoration: underline; font: inherit; cursor: pointer; }
 
@@ -833,6 +843,7 @@
         <button id="toggleCasBtn" type="button" class="menu-item owner-only">🏦 <span>חיבור לכספונט</span></button>
         <button id="toggleAlertsBtn" type="button" class="menu-item owner-only paid-only">🔔 <span>התראות וואטסאפ</span></button>
         <button id="toggleDriversBtn" type="button" class="menu-item owner-only paid-only">👥 <span>עובדים</span></button>
+        <button id="toggleOwnerPayBtn" type="button" class="menu-item owner-only">💰 <span>תשלומים לבעלי העסקים</span></button>
         <button id="toggleReferralBtn" type="button" class="menu-item owner-only">🎁 <span>חבר מביא חבר</span></button>
         <button id="openPayModalBtn" type="button" class="menu-item owner-only">💳 <span>שדרוג / תשלום</span></button>
         <button id="toggleAiBtn" type="button" class="menu-item paid-only hidden" aria-hidden="true" tabindex="-1">🤖 <span>עוזר AI - שאל על הנתונים</span><span class="soon-badge ai-soon-only">בקרוב</span></button>
@@ -864,6 +875,56 @@
         <div class="onb-actions">
           <button id="visitDaysSaveBtn" type="button" class="btn-primary">שמור ימי ביקור</button>
           <button id="visitDaysResetBtn" type="button" class="link-btn">כמו ימי הקו</button>
+        </div>
+      </section>
+
+      <!-- תשלומים לבעלי העסקים -->
+      <section id="ownerPayPanel" class="panel sheet hidden" role="dialog" aria-modal="true" aria-label="תשלומים לבעלי העסקים">
+        <div class="sheet-head"><strong>💰 תשלומים לבעלי העסקים</strong><button type="button" class="sheet-close" data-close-sheet aria-label="סגור">✕</button></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0;">
+          <input id="ownerPayMonth" aria-label="חודש" type="month" style="width:auto;" />
+          <button id="ownerPayExportBtn" type="button">⬇️ ייצוא לאקסל (CSV)</button>
+        </div>
+        <div id="ownerPayOutput"></div>
+      </section>
+
+      <section id="ownerPayEditPanel" class="panel sheet hidden" role="dialog" aria-modal="true" aria-labelledby="opEditTitle">
+        <div class="sheet-head"><strong id="opEditTitle">💰 תשלום</strong><button type="button" class="sheet-close" data-close-sheet aria-label="סגור">✕</button></div>
+        <div class="rep-card">
+          <h3 class="rep-card-title">🤝 ההסכם עם בעל העסק</h3>
+          <div class="op-grid">
+            <label>שם בעל העסק<input id="opOwner" type="text" maxlength="60" autocomplete="off" /></label>
+            <label>טלפון<input id="opPhone" type="tel" maxlength="20" dir="ltr" autocomplete="off" /></label>
+            <label>סוג הסכם<select id="opKind"><option value="fixed">סכום קבוע לחודש</option><option value="perTx">לפי מספר עסקאות</option></select></label>
+            <label><span id="opRateLabel">₪ לחודש</span><input id="opRate" type="number" inputmode="decimal" min="0" step="0.1" /></label>
+          </div>
+          <p id="opTxNote" class="rep-hint" style="margin:6px 0 0;"></p>
+        </div>
+        <div class="rep-card">
+          <label class="rep-switch" for="opPaid"><input id="opPaid" type="checkbox" /> ✅ שולם לחודש הזה</label>
+          <div id="opPayFields" class="hidden">
+            <div class="op-grid">
+              <label>סכום ששולם (₪)<input id="opAmount" type="number" inputmode="decimal" min="0" step="1" /></label>
+              <label>סוג תשלום<select id="opMethod">
+                <option value="cash">מזומן</option><option value="transfer">העברה בנקאית</option><option value="check">צ'ק</option>
+                <option value="bit">ביט</option><option value="paybox">פייבוקס</option><option value="other">אחר</option>
+              </select></label>
+              <label>תאריך תשלום<input id="opDate" type="date" /></label>
+              <label>אסמכתא / מס' צ'ק<input id="opRefNo" type="text" maxlength="40" autocomplete="off" /></label>
+            </div>
+            <label style="display:block;margin-top:8px;">הערה<input id="opNote" type="text" maxlength="200" autocomplete="off" /></label>
+            <div style="margin-top:10px;">
+              <b>🧾 קבלה</b>
+              <div id="opReceiptBox" style="margin:6px 0;"></div>
+              <input id="opReceiptInput" class="sr-only" type="file" accept="image/*,application/pdf" />
+              <label for="opReceiptInput" class="file-btn">📷 צלם או העלה קבלה (תמונה / PDF)</label>
+            </div>
+          </div>
+        </div>
+        <p id="opStatus" class="status-note" aria-live="polite"></p>
+        <div style="display:flex;gap:8px;">
+          <button id="opSaveBtn" type="button" class="btn-primary" style="flex:1;">💾 שמור</button>
+          <button id="opBackBtn" type="button">חזרה לרשימה</button>
         </div>
       </section>
 

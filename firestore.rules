@@ -142,6 +142,37 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      // תשלומים לבעלי העסקים - המפיץ בלבד (לא עובדים)
+      match /ownerPayments/{pid} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && hasValidSub(uid)
+          && request.resource.data.keys().hasOnly(['month', 'tid', 'amount', 'method', 'paidAt', 'ref', 'note', 'updatedAt', 'receiptId', 'receiptName', 'receiptType'])
+          && request.resource.data.month is string && request.resource.data.month.matches('^[0-9]{4}-[0-9]{2}$')
+          && request.resource.data.tid is string && request.resource.data.tid.size() <= 40
+          && request.resource.data.amount is number && request.resource.data.amount >= 0 && request.resource.data.amount <= 1000000
+          && request.resource.data.method in ['cash', 'transfer', 'check', 'bit', 'paybox', 'other']
+          && request.resource.data.paidAt is int
+          && request.resource.data.get('ref', '') is string && request.resource.data.get('ref', '').size() <= 40
+          && request.resource.data.get('note', '') is string && request.resource.data.get('note', '').size() <= 200
+          && request.resource.data.get('receiptId', '') is string && request.resource.data.get('receiptId', '').size() <= 40
+          && request.resource.data.get('receiptName', '') is string && request.resource.data.get('receiptName', '').size() <= 100
+          && request.resource.data.get('receiptType', '') in ['', 'image/jpeg', 'application/pdf'];
+      }
+
+      // קבלה: תמונה דחוסה או PDF כ-data URL (עד כ-650KB). לא עורכים - מחליפים
+      match /ownerReceipts/{rid} {
+        allow read, delete: if isOwner(uid);
+        allow create: if isOwner(uid) && hasValidSub(uid)
+          && request.resource.data.keys().hasOnly(['data', 'name', 'type', 'createdAt'])
+          && request.resource.data.type in ['image/jpeg', 'application/pdf']
+          && request.resource.data.data is string
+          && request.resource.data.data.size() <= 950000
+          && request.resource.data.data.matches('^data:(image/jpeg|application/pdf);base64,[A-Za-z0-9+/=]+$')
+          && request.resource.data.name is string && request.resource.data.name.size() <= 100
+          && request.resource.data.createdAt is int;
+        allow update: if false;
+      }
+
       // מיקום מסוף לניווט: כתובת (עד 200 תווים) ו/או קואורדינטות
       function validLocation(d) {
         return (!('address' in d) || d.address == null || (d.address is string && d.address.size() <= 200))
@@ -290,6 +321,13 @@ service cloud.firestore {
           && (!('passwordEnc' in changedKeys()) || validPasswordEnc(request.resource.data.passwordEnc))
           && ((!('passwordEnc' in changedKeys()) && !('username' in changedKeys())) || emailVerified() || isAdmin());
         allow delete: if false;
+      }
+
+      // ההסכמים עם בעלי העסקים (סכום לחודש / לעסקה)
+      match /settings/owner_pay {
+        allow write: if isOwner(uid) && hasValidSub(uid)
+          && request.resource.data.keys().hasOnly(['fees', 'updatedAt'])
+          && request.resource.data.fees is map && request.resource.data.fees.size() <= 300;
       }
 
       // alert_state, reminders ומסמכים אחרים - שרת בלבד
