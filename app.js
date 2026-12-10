@@ -2670,6 +2670,316 @@ document.getElementById("toggleDriversBtn").addEventListener("click", () => {
   loadDrivers().catch(() => {});
 });
 
+// ---------- תשלומים לבעלי העסקים (המפיץ בלבד) ----------
+// settings/owner_pay.fees: { tid: { kind: "fixed"|"perTx", rate, owner, phone } } - ההסכם עם בעל העסק
+// ownerPayments/{YYYY-MM_tid}: תשלום לחודש; ownerReceipts/{id}: קבלה (תמונה דחוסה או PDF כ-data URL)
+const OWNER_PAY_METHODS = { cash: "מזומן", transfer: "העברה בנקאית", check: "צ'ק", bit: "ביט", paybox: "פייבוקס", other: "אחר" };
+const RECEIPT_MAX_CHARS = 900000;
+let ownerFees = {};
+let ownerPayMonth = "";
+let ownerPayRows = [];
+let ownerPayEdit = null; // { tid, receipt: { data, name, type } | null, receiptChanged }
+
+function ownerPayRef() {
+  return db.collection("distributors").doc(dataUid);
+}
+function monthLabelHe(ym) {
+  const [y, m] = ym.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("he-IL", { month: "long", year: "numeric" });
+}
+function feeText(f, tx) {
+  if (!f || !(Number(f.rate) > 0)) return "לא הוגדר הסכם";
+  return f.kind === "perTx"
+    ? `₪${formatAmountILS(Number(f.rate))} לעסקה × ${formatAmountILS(tx)}`
+    : `₪${formatAmountILS(Number(f.rate))} לחודש`;
+}
+function feeDue(f, tx) {
+  if (!f || !(Number(f.rate) > 0)) return 0;
+  return Math.round(f.kind === "perTx" ? Number(f.rate) * tx : Number(f.rate));
+}
+
+async function loadOwnerPayments() {
+  const out = document.getElementById("ownerPayOutput");
+  const monthInput = document.getElementById("ownerPayMonth");
+  if (!monthInput.value) {
+    const d = new Date();
+    monthInput.value = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
+  }
+  ownerPayMonth = monthInput.value;
+  out.innerHTML = '<p class="status-note">טוען...</p>';
+  try {
+    const ref = ownerPayRef();
+    const [feesSnap, paySnap, days] = await Promise.all([
+      ref.collection("settings").doc("owner_pay").get(),
+      ref.collection("ownerPayments").where("month", "==", ownerPayMonth).get(),
+      loadHistoryDays(false).catch(() => new Map())
+    ]);
+    ownerFees = (feesSnap.exists && feesSnap.data().fees) || {};
+    const paid = {};
+    paySnap.docs.forEach((d) => { const v = d.data(); paid[String(v.tid)] = v; });
+    const txOf = (tid) => {
+      let n = 0;
+      days.forEach((row, date) => { if (date.startsWith(ownerPayMonth) && row[tid]) n += Number(row[tid].tx) || 0; });
+      return n;
+    };
+    ownerPayRows = currentTerminals.map((t) => {
+      const tid = String(t.id);
+      const f = ownerFees[tid] || null;
+      const tx = txOf(tid);
+      return { t, tid, f, tx, due: feeDue(f, tx), pay: paid[tid] || null };
+    });
+    renderOwnerPayments();
+  } catch (err) {
+    out.textContent = errorHe(err, "טעינת התשלומים נכשלה");
+  }
+}
+
+function renderOwnerPayments() {
+  const out = document.getElementById("ownerPayOutput");
+  const total = ownerPayRows.reduce((s, r) => s + r.due, 0);
+  const paidSum = ownerPayRows.reduce((s, r) => s + (r.pay ? Number(r.pay.amount) || 0 : 0), 0);
+  const open = ownerPayRows.filter((r) => r.due > 0 && !r.pay).length;
+  const curMonth = localIsoDate(new Date()).slice(0, 7);
+  const body = ownerPayRows.map((r) => {
+    const p = r.pay;
+    const status = p
+      ? `<span class="op-paid">✓ שולם ₪${formatAmountILS(Number(p.amount) || 0)}</span><br><span class="plan-sub">${new Date(Number(p.paidAt)).toLocaleDateString("he-IL")} · ${escapeHtml(OWNER_PAY_METHODS[p.method] || "")}${p.receiptId ? " · 📎" : ""}</span>`
+      : r.due > 0 ? '<span class="op-open">לא שולם</span>' : '<span class="plan-sub">—</span>';
+    return `<tr class="op-row" data-tid="${escapeAttr(r.tid)}" role="button" tabindex="0">
+      <td><b>${escapeHtml(r.t.name || r.tid)}</b>${r.f && r.f.owner ? `<br><span class="plan-sub">${escapeHtml(r.f.owner)}</span>` : ""}</td>
+      <td><span class="plan-sub">${escapeHtml(feeText(r.f, r.tx))}</span><br><b>${r.due ? "₪" + formatAmountILS(r.due) : "—"}</b></td>
+      <td>${status}</td>
+    </tr>`;
+  }).join("");
+  out.innerHTML = `
+    <div class="det-kpis">
+      <div><span>לתשלום ב${escapeHtml(monthLabelHe(ownerPayMonth))}</span><b>₪${formatAmountILS(total)}</b></div>
+      <div><span>שולם</span><b>₪${formatAmountILS(paidSum)}</b></div>
+      <div><span>נשאר לשלם</span><b>₪${formatAmountILS(Math.max(0, total - paidSum))}</b></div>
+      <div><span>מסופים שלא שולמו</span><b>${open}</b></div>
+    </div>
+    ${ownerPayMonth === curMonth && ownerPayRows.some((r) => r.f && r.f.kind === "perTx") ? '<p class="rep-hint">⚠️ החודש עוד לא נגמר - הסכום לפי עסקאות יגדל עד סוף החודש.</p>' : ""}
+    <div class="plan-wrap"><table class="report-table op-table">
+      <tr><th>מסוף</th><th>לתשלום</th><th>סטטוס</th></tr>${body}
+    </table></div>
+    <p class="rep-hint">לחץ על מסוף כדי להגדיר את ההסכם עם בעל העסק ולרשום תשלום עם קבלה.</p>`;
+}
+
+function openOwnerPayEdit(tid) {
+  const r = ownerPayRows.find((x) => x.tid === String(tid));
+  if (!r) return;
+  const f = r.f || {};
+  const p = r.pay || {};
+  ownerPayEdit = { tid: r.tid, receipt: null, receiptChanged: false, receiptId: p.receiptId || null };
+  document.getElementById("opEditTitle").textContent = `💰 ${r.t.name || r.tid} · ${monthLabelHe(ownerPayMonth)}`;
+  document.getElementById("opOwner").value = f.owner || "";
+  document.getElementById("opPhone").value = f.phone || "";
+  document.getElementById("opKind").value = f.kind === "perTx" ? "perTx" : "fixed";
+  document.getElementById("opRate").value = Number(f.rate) > 0 ? String(f.rate) : "";
+  document.getElementById("opTxNote").textContent = `עסקאות בחודש הזה לפי הנתונים: ${formatAmountILS(r.tx)}`;
+  document.getElementById("opPaid").checked = Boolean(r.pay);
+  document.getElementById("opAmount").value = r.pay ? String(p.amount) : r.due ? String(r.due) : "";
+  document.getElementById("opMethod").value = p.method || f.method || "cash";
+  document.getElementById("opDate").value = r.pay ? localIsoDate(new Date(Number(p.paidAt))) : localIsoDate(new Date());
+  document.getElementById("opRefNo").value = p.ref || "";
+  document.getElementById("opNote").value = p.note || "";
+  document.getElementById("opStatus").textContent = "";
+  syncOwnerPayFields();
+  renderReceiptBox(p.receiptId ? { pending: true, name: p.receiptName || "קבלה", type: p.receiptType || "" } : null);
+  if (p.receiptId) {
+    ownerPayRef().collection("ownerReceipts").doc(p.receiptId).get().then((snap) => {
+      if (ownerPayEdit && ownerPayEdit.tid === r.tid && snap.exists && !ownerPayEdit.receiptChanged) {
+        const d = snap.data();
+        ownerPayEdit.receipt = { data: d.data, name: d.name, type: d.type };
+        renderReceiptBox(ownerPayEdit.receipt);
+      }
+    }).catch(() => renderReceiptBox(null));
+  }
+  openSheet("ownerPayEditPanel");
+}
+
+function syncOwnerPayFields() {
+  document.getElementById("opPayFields").classList.toggle("hidden", !document.getElementById("opPaid").checked);
+  const kind = document.getElementById("opKind").value;
+  document.getElementById("opRateLabel").textContent = kind === "perTx" ? "₪ לכל עסקה" : "₪ לחודש";
+}
+
+function renderReceiptBox(rc) {
+  const box = document.getElementById("opReceiptBox");
+  if (!rc) { box.innerHTML = '<span class="plan-sub">אין קבלה</span>'; return; }
+  if (rc.pending) { box.innerHTML = `<span class="plan-sub">📎 טוען ${escapeHtml(rc.name)}...</span>`; return; }
+  const isPdf = rc.type === "application/pdf";
+  box.innerHTML = `${isPdf ? `<span>📄 ${escapeHtml(rc.name)}</span>` : `<img class="op-receipt-img" src="${escapeAttr(rc.data)}" alt="קבלה" />`}
+    <div class="rep-row" style="margin-top:6px;">
+      <a class="link-btn" href="${escapeAttr(rc.data)}" download="${escapeAttr(rc.name || "receipt")}">⬇️ הורד</a>
+      <button type="button" class="link-btn" id="opReceiptDel">🗑️ הסר קבלה</button>
+    </div>`;
+  const img = box.querySelector(".op-receipt-img");
+  if (img) img.addEventListener("click", () => img.classList.toggle("zoomed"));
+  document.getElementById("opReceiptDel").addEventListener("click", () => {
+    ownerPayEdit.receipt = null;
+    ownerPayEdit.receiptChanged = true;
+    renderReceiptBox(null);
+  });
+}
+
+function readFileAsDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("לא ניתן לקרוא את הקובץ"));
+    reader.readAsDataURL(file);
+  });
+}
+
+function compressReceipt(file) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.round(img.naturalWidth * scale);
+      canvas.height = Math.round(img.naturalHeight * scale);
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#fff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      let quality = 0.8;
+      let data = canvas.toDataURL("image/jpeg", quality);
+      while (data.length > RECEIPT_MAX_CHARS && quality > 0.3) {
+        quality -= 0.1;
+        data = canvas.toDataURL("image/jpeg", quality);
+      }
+      if (data.length > RECEIPT_MAX_CHARS) reject(new Error("התמונה גדולה מדי"));
+      else resolve(data);
+    };
+    img.onerror = () => reject(new Error("לא ניתן לקרוא את התמונה"));
+    readFileAsDataUrl(file).then((d) => { img.src = d; }, reject);
+  });
+}
+
+async function onReceiptPicked(e) {
+  const input = e.currentTarget;
+  const file = input.files && input.files[0];
+  input.value = "";
+  if (!file || !ownerPayEdit) return;
+  const status = document.getElementById("opStatus");
+  try {
+    let rc;
+    if (file.type === "application/pdf") {
+      const data = await readFileAsDataUrl(file);
+      if (data.length > RECEIPT_MAX_CHARS) throw new Error("קובץ ה-PDF גדול מדי (עד כ-650KB). אפשר לצלם את הקבלה במקום.");
+      rc = { data, name: file.name.slice(0, 80), type: "application/pdf" };
+    } else if (file.type.startsWith("image/")) {
+      rc = { data: await compressReceipt(file), name: (file.name || "receipt").replace(/\.[^.]+$/, "").slice(0, 70) + ".jpg", type: "image/jpeg" };
+    } else {
+      throw new Error("אפשר להעלות תמונה או PDF");
+    }
+    ownerPayEdit.receipt = rc;
+    ownerPayEdit.receiptChanged = true;
+    renderReceiptBox(rc);
+    if (!document.getElementById("opPaid").checked) {
+      document.getElementById("opPaid").checked = true;
+      syncOwnerPayFields();
+    }
+    status.textContent = "";
+  } catch (err) {
+    status.textContent = err.message || "הקובץ לא נטען";
+  }
+}
+
+async function saveOwnerPayment() {
+  if (!ownerPayEdit || !guardManage()) return;
+  const status = document.getElementById("opStatus");
+  const tid = ownerPayEdit.tid;
+  const rate = Number(document.getElementById("opRate").value);
+  const fee = {
+    kind: document.getElementById("opKind").value === "perTx" ? "perTx" : "fixed",
+    rate: Number.isFinite(rate) && rate > 0 ? Math.round(rate * 100) / 100 : 0,
+    owner: document.getElementById("opOwner").value.trim().slice(0, 60),
+    phone: document.getElementById("opPhone").value.trim().slice(0, 20)
+  };
+  const isPaid = document.getElementById("opPaid").checked;
+  const amount = Number(document.getElementById("opAmount").value);
+  if (isPaid && (!Number.isFinite(amount) || amount <= 0)) { status.textContent = "יש להזין סכום ששולם"; return; }
+  status.textContent = "שומר...";
+  const ref = ownerPayRef();
+  const payRef = ref.collection("ownerPayments").doc(`${ownerPayMonth}_${tid}`);
+  try {
+    ownerFees[tid] = fee;
+    await ref.collection("settings").doc("owner_pay").set({ fees: { [tid]: fee }, updatedAt: Date.now() }, { merge: true });
+    let receiptId = ownerPayEdit.receiptId;
+    const oldReceipt = receiptId;
+    if (ownerPayEdit.receiptChanged || !isPaid) {
+      receiptId = null;
+      if (isPaid && ownerPayEdit.receipt) {
+        const doc = await ref.collection("ownerReceipts").add({ ...ownerPayEdit.receipt, createdAt: Date.now() });
+        receiptId = doc.id;
+      }
+    }
+    if (isPaid) {
+      const data = {
+        month: ownerPayMonth, tid, amount: Math.round(amount * 100) / 100,
+        method: document.getElementById("opMethod").value,
+        paidAt: new Date(document.getElementById("opDate").value + "T12:00:00").getTime() || Date.now(),
+        ref: document.getElementById("opRefNo").value.trim().slice(0, 40),
+        note: document.getElementById("opNote").value.trim().slice(0, 200),
+        updatedAt: Date.now()
+      };
+      if (receiptId) Object.assign(data, { receiptId, receiptName: ownerPayEdit.receipt.name, receiptType: ownerPayEdit.receipt.type });
+      await payRef.set(data);
+    } else {
+      await payRef.delete();
+    }
+    if (oldReceipt && oldReceipt !== receiptId) ref.collection("ownerReceipts").doc(oldReceipt).delete().catch(() => {});
+    showToast(isPaid ? "✓ התשלום נשמר" : "✓ ההסכם נשמר");
+    await loadOwnerPayments();
+    openSheet("ownerPayPanel");
+  } catch (err) {
+    status.textContent = errorHe(err, "השמירה נכשלה");
+  }
+}
+
+function exportOwnerPayments() {
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const lines = [["מסוף", "מזהה", "בעל העסק", "טלפון", "הסכם", "לתשלום", "שולם", "תאריך תשלום", "סוג תשלום", "אסמכתא", "קבלה", "הערה"].map(q).join(",")];
+  ownerPayRows.forEach((r) => {
+    const p = r.pay;
+    lines.push([r.t.name || r.tid, r.tid, r.f && r.f.owner, r.f && r.f.phone, feeText(r.f, r.tx), r.due || "",
+      p ? p.amount : "", p ? new Date(Number(p.paidAt)).toLocaleDateString("he-IL") : "", p ? OWNER_PAY_METHODS[p.method] || "" : "",
+      p ? p.ref : "", p && p.receiptId ? "יש" : "", p ? p.note : ""].map(q).join(","));
+  });
+  const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(blob);
+  a.download = `תשלומים-לבעלי-עסק-${ownerPayMonth}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+
+document.getElementById("toggleOwnerPayBtn").addEventListener("click", () => {
+  if (!guardManage()) return;
+  openSheet("ownerPayPanel");
+  loadOwnerPayments();
+});
+document.getElementById("ownerPayMonth").addEventListener("change", loadOwnerPayments);
+document.getElementById("ownerPayExportBtn").addEventListener("click", exportOwnerPayments);
+document.getElementById("ownerPayOutput").addEventListener("click", (e) => {
+  const row = e.target.closest(".op-row[data-tid]");
+  if (row) openOwnerPayEdit(row.getAttribute("data-tid"));
+});
+document.getElementById("ownerPayOutput").addEventListener("keydown", (e) => {
+  const row = e.target.closest(".op-row[data-tid]");
+  if (row && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openOwnerPayEdit(row.getAttribute("data-tid")); }
+});
+document.getElementById("opPaid").addEventListener("change", syncOwnerPayFields);
+document.getElementById("opKind").addEventListener("change", syncOwnerPayFields);
+document.getElementById("opReceiptInput").addEventListener("change", onReceiptPicked);
+document.getElementById("opSaveBtn").addEventListener("click", saveOwnerPayment);
+document.getElementById("opBackBtn").addEventListener("click", () => openSheet("ownerPayPanel"));
+
 // ---------- דוחות הטענה ----------
 
 let lastReportRows = [];
