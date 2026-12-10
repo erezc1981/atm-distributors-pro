@@ -645,6 +645,7 @@
     .btn-danger-soft { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; border-radius: 12px; padding: 10px; font-weight: 700; min-height: 44px; }
     .op-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
     .op-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 0.82rem; color: var(--muted); font-weight: 700; }
+    .op-grid input { width: 100%; min-width: 0; box-sizing: border-box; }
     .op-grid select { width: 100%; min-height: 48px; border: 1px solid var(--border); border-radius: 12px; padding: 8px 10px; background: var(--card); font: inherit; color: var(--text); }
     @media (max-width: 380px) { .op-grid { grid-template-columns: 1fr; } }
     .op-row { cursor: pointer; }
@@ -914,13 +915,15 @@
           <div class="op-grid">
             <label>שם בעל העסק<input id="opOwner" type="text" maxlength="60" autocomplete="off" /></label>
             <label>טלפון<input id="opPhone" type="tel" maxlength="20" dir="ltr" autocomplete="off" /></label>
-            <label>סוג הסכם<select id="opKind"><option value="fixed">סכום קבוע לחודש</option><option value="perTx">לפי מספר עסקאות</option></select></label>
+            <label>סוג הסכם<select id="opKind"><option value="fixed">סכום קבוע</option><option value="perTx">לפי מספר עסקאות</option></select></label>
             <label><span id="opRateLabel">₪ לחודש</span><input id="opRate" type="number" inputmode="decimal" min="0" step="0.1" /></label>
+            <label>תדירות תשלום<select id="opFreq"><option value="1">חודשי</option><option value="2">כל חודשיים</option><option value="3">רבעוני</option><option value="6">חצי שנתי</option><option value="12">שנתי</option></select></label>
+            <label>תחילת ההסכם<input id="opStart" type="month" /></label>
           </div>
           <p id="opTxNote" class="rep-hint" style="margin:6px 0 0;"></p>
         </div>
         <div class="rep-card">
-          <label class="rep-switch" for="opPaid"><input id="opPaid" type="checkbox" /> ✅ שולם לחודש הזה</label>
+          <label class="rep-switch" for="opPaid"><input id="opPaid" type="checkbox" /> ✅ שולם לתקופה הזו</label>
           <div id="opPayFields" class="hidden">
             <div class="op-grid">
               <label>סכום ששולם (₪)<input id="opAmount" type="number" inputmode="decimal" min="0" step="1" /></label>
