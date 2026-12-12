@@ -665,6 +665,17 @@
     .op-open { color: #b91c1c; font-weight: 800; }
     .op-receipt-img { max-width: 100%; max-height: 180px; border-radius: 10px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
     .op-receipt-img.zoomed { max-height: none; cursor: zoom-out; }
+    .tier-wrap { margin-top: 10px; }
+    .tier-title { font-size: 0.82rem; font-weight: 800; color: var(--muted); margin-bottom: 4px; }
+    .tier-table { width: 100%; border-collapse: separate; border-spacing: 0 4px; font-size: 0.86rem; }
+    .tier-table th { font-size: 0.74rem; color: var(--muted); font-weight: 700; text-align: right; padding: 0 8px; }
+    .tier-table td { padding: 8px; background: #f8fafc; color: var(--text); text-align: right; }
+    .tier-table td:first-child { border-radius: 0 10px 10px 0; }
+    .tier-table td:last-child { border-radius: 10px 0 0 10px; }
+    .tier-table tr.tier-mine td { background: #dbeafe; color: #1e3a8a; font-weight: 800; box-shadow: inset 0 2px 0 #2563eb, inset 0 -2px 0 #2563eb; }
+    .tier-table tr.tier-mine td:first-child { box-shadow: inset -2px 0 0 #2563eb, inset 0 2px 0 #2563eb, inset 0 -2px 0 #2563eb; }
+    .tier-table tr.tier-mine td:last-child { box-shadow: inset 2px 0 0 #2563eb, inset 0 2px 0 #2563eb, inset 0 -2px 0 #2563eb; }
+    .tier-badge { display: inline-block; background: #2563eb; color: #fff; border-radius: 999px; padding: 1px 8px; font-size: 0.7rem; margin-inline-start: 4px; }
     .rules-bar.manual-on .auto-only { display: none !important; }
     .link-btn { background: none; border: 0; padding: 0; color: var(--primary, #2563eb); text-decoration: underline; font: inherit; cursor: pointer; }
 
@@ -1351,6 +1362,10 @@
         </div>
       </div>
       <div id="tierNote" class="status-note" style="margin-top:6px;"></div>
+      <div class="tier-wrap">
+        <div class="tier-title">כל המסלולים (לפי מספר המסופים)</div>
+        <table class="tier-table" id="tierTable" aria-label="כל המסלולים"></table>
+      </div>
 
       <input id="payerPhoneInput" aria-label="טלפון ליצירת קשר" type="tel" placeholder="טלפון ליצירת קשר / קבלה" />
       <button id="confirmPaymentBtn" type="button" class="btn-primary">שלח בקשת שדרוג</button>

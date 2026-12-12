@@ -1375,7 +1375,16 @@ function renderPriceTier() {
   selectedPlan = { id: sel.getAttribute("data-plan"), label: `${sel.children[0].textContent} - ${tier.name} (${sel.getAttribute("data-price")})` };
   const range = tier.max === Infinity ? "" : `, עד ${tier.max}`;
   document.getElementById("tierNote").textContent =
-    `מסלול ${tier.name} (${currentTerminals.length} מסופים${range}). המחירים לא כוללים מע"מ.`;
+    `יש לך ${currentTerminals.length} מסופים - המסלול שלך: ${tier.name}${range ? ` (${range.slice(2)} מסופים)` : ""}. המחירים לא כוללים מע"מ.`;
+  // כל המסלולים, והמסלול של המפיץ מודגש
+  let from = 1;
+  document.getElementById("tierTable").innerHTML = `<tr><th>מסלול</th><th>מסופים</th><th>חודשי</th><th>שנתי</th></tr>`
+    + PRICE_TIERS.map((t) => {
+      const mine = t === tier;
+      const span = t.max === Infinity ? `${from}+` : `${from}–${t.max}`;
+      from = t.max + 1;
+      return `<tr class="${mine ? "tier-mine" : ""}"${mine ? ' aria-current="true"' : ""}><td>${escapeHtml(t.name)}${mine ? '<span class="tier-badge">שלך</span>' : ""}</td><td><span dir="ltr">${span}</span></td><td>₪${t.monthly}</td><td>₪${t.yearly.toLocaleString("he-IL")}</td></tr>`;
+    }).join("");
 }
 
 document.getElementById("openPayModalBtn").addEventListener("click", () => openPaymentModal(""));
