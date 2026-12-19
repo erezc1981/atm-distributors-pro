@@ -3475,6 +3475,8 @@ function nextRouteGap(dayIdx, rd) {
   return 7;
 }
 
+// ⚠️ יש עותק של החישוב הזה ב-Python במנוע הסנכרון (CAS-ATM-Script/plan.py) שמעדכן את היעדים כל לילה.
+// שינוי כאן (או ב-HOLIDAY_CALENDAR) - צריך לעשות גם שם.
 function computePlan(days, terminals) {
   const dates = [...days.keys()].sort();
   if (!dates.length) return null;
@@ -3729,8 +3731,8 @@ function renderPlanActions(plan) {
   const auto = document.getElementById("planAutoInput");
   auto.checked = Boolean(planAuto && planAuto.enabled);
   document.getElementById("planAutoNote").textContent = planAuto && planAuto.enabled && planAuto.at
-    ? `האתר יחשב ויעדכן את היעדים לבד פעם בשבוע, כשתיכנס. עודכן לאחרונה: ${new Date(Number(planAuto.at)).toLocaleDateString("he-IL")}.`
-    : "כשמסומן, האתר יחשב ויעדכן את היעדים לבד פעם בשבוע, כשתיכנס.";
+    ? `היעדים מתעדכנים לבד כל לילה לפי הנתונים האחרונים, גם בלי שתיכנס. עודכן לאחרונה: ${new Date(Number(planAuto.at)).toLocaleDateString("he-IL")}.`
+    : "כשמסומן, היעדים יתעדכנו לבד כל לילה לפי הנתונים האחרונים, גם בלי שתיכנס.";
 }
 
 document.getElementById("applyPlanBtn").addEventListener("click", applyPlanTargets);
@@ -3816,7 +3818,8 @@ async function syncPeriodPct(learned) {
   }
 }
 
-// ---------- עדכון אוטומטי של היעדים לפי יום (פעם בשבוע) ----------
+// ---------- עדכון אוטומטי של היעדים לפי יום ----------
+// העדכון העיקרי רץ כל לילה במנוע הסנכרון (CAS-ATM-Script/plan.py). כאן - גיבוי בכניסה לאתר, פעם בשבוע
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
 const PLAN_CALC_VERSION = 6; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
@@ -3970,7 +3973,7 @@ async function applyPlanTargets() {
     const map = {};
     r.rd.forEach((d) => { map[String(d)] = r.byDay[d].capSal ? { k: r.byDay[d].k, capSal: r.byDay[d].capSal } : r.byDay[d].k; });
     return map;
-  }, (n) => `נקבעו יעדים לפי יום ל-${n} מסופים. מעכשיו הם יתעדכנו אוטומטית פעם בשבוע.`);
+  }, (n) => `נקבעו יעדים לפי יום ל-${n} מסופים. מעכשיו הם יתעדכנו אוטומטית כל לילה.`);
   if (done) await savePlanAuto(true);
   loadPlan(false);
 }
