@@ -390,16 +390,23 @@ function periodShareOfSpan(period, dayIdx, daysList) {
   return n / cover;
 }
 
-const SMALL_SHORTFALL_ILS = 2000;
+// חוסר מותר מתחת ליעד: 5% מהיעד, לא פחות מ-1,000 ₪ (10 שטרות) ולא יותר מ-5,000 ₪ (חבילה)
+const SHORTFALL_PCT = 0.05;
+const SHORTFALL_MIN_ILS = 1000;
+const SHORTFALL_MAX_ILS = 5000;
+function allowedShortfallILS(targetAmount) {
+  return Math.min(SHORTFALL_MAX_ILS, Math.max(SHORTFALL_MIN_ILS, Math.round(targetAmount * SHORTFALL_PCT)));
+}
 function calcLoadAmountILS(balance, targetK) {
   if (targetK === null || targetK === undefined) return 0;
   const targetAmount = Number(targetK) * 1000;
   const currentBal = Number(balance ?? 0);
   const rawDiff = Math.max(0, targetAmount - currentBal);
-  // המפיץ מגיע עם חבילות של 5K ו-10K מהבנק ולא סופר שטרות. חוסר של עד 20 שטרות של 100 (2,000 ₪) מתחת ליעד
-  // מותר: מטעינים את מספר החבילות הקטן ביותר שאחריו חסרים עד 20 שטרות. אם חסר יותר - חבילה נוספת (כלפי מעלה)
-  if (rawDiff <= SMALL_SHORTFALL_ILS) return 0;
-  const roundedTo5k = Math.ceil((rawDiff - SMALL_SHORTFALL_ILS) / 5000) * 5000;
+  // המפיץ מגיע עם חבילות של 5K ו-10K מהבנק ולא סופר שטרות. חוסר קטן מתחת ליעד מותר (ראה allowedShortfallILS):
+  // מטעינים את מספר החבילות הקטן ביותר שאחריו החוסר לא עובר את המותר. אם חסר יותר - חבילה נוספת (כלפי מעלה)
+  const allowed = allowedShortfallILS(targetAmount);
+  if (rawDiff <= allowed) return 0;
+  const roundedTo5k = Math.ceil((rawDiff - allowed) / 5000) * 5000;
   return roundedTo5k > 0 ? roundedTo5k : 5000;
 }
 
