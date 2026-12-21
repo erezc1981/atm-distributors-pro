@@ -3522,7 +3522,7 @@ function computePlan(days, terminals) {
     if (allN < PLAN_MIN_DAYS) return { t, enough: false, n: allN };
     const overall = allSum / allN;
     const baseAvg = sums.map((s, i) => (counts[i] >= 3 ? s / counts[i] : overall));
-    // מסוף בעלייה: אם ב-4 השבועות האחרונים הממוצע גבוה ב-15% ומעלה מ-13 השבועות - הצפי עולה לרמה החדשה (רק כלפי מעלה)
+    // מסוף בעלייה: אם ב-4 השבועות האחרונים הממוצע גבוה ב-10% ומעלה מ-13 השבועות - הצפי עולה לרמה החדשה (רק כלפי מעלה)
     const recentFrom = localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - 27 * 864e5));
     // ימי תקלה (0 משיכות ביום שבו המסוף בדרך כלל עובד) לא נכנסים - אחרת יומיים בלי תקשורת נראים כמו ירידה
     const goodDay = (d) => d >= first && !isPlanSpecialDate(d) && !(days.get(d)[tid] || {}).unreliable;
@@ -3536,7 +3536,7 @@ function computePlan(days, terminals) {
     if (recent.length >= 10 && overall > 0) {
       const rAvg = mean(recent);
       level = before.length >= 20 && mean(before) > 0 ? rAvg / mean(before) : rAvg / overall;
-      if (rAvg / overall >= 1.15) trend = rAvg / overall; // הגדלת היעד - מול הממוצע שעליו הוא מחושב
+      if (rAvg / overall >= 1.1) trend = rAvg / overall; // הגדלת היעד - מול הממוצע שעליו הוא מחושב
     }
     const wAvg = baseAvg.map((v) => v * trend);
     const spanExpected = (r) => {
@@ -3708,7 +3708,7 @@ function renderPlan(plan) {
     </table></div>
     <details class="plan-learned-box">
       <summary>איך זה מחושב, ומה עולה מהנתונים</summary>
-      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. מסוף שב-4 השבועות האחרונים נמשך בו 15% ומעלה יותר מהממוצע מקבל צפי לפי הרמה החדשה (העליות והירידות מופיעות ב"מגמות ותחזית"). על זה מתווספות בחישוב ההתאמות של משכורות וקצבאות (לפי המסוף עצמו) וחגים.</p>
+      <p class="rep-hint" style="margin-top:6px;">לכל מסוף: הממוצע שלו בכל יום בשבוע ב-13 השבועות האחרונים, מהביקור ועד הביקור הבא, ועוד מקדם ביטחון אישי (10%–60%, לפי כמה הצריכה בו קופצת), מעוגל למעלה ל-5K. מסוף שב-4 השבועות האחרונים נמשך בו 10% ומעלה יותר מהממוצע מקבל צפי לפי הרמה החדשה (העליות והירידות מופיעות ב"מגמות ותחזית"). על זה מתווספות בחישוב ההתאמות של משכורות וקצבאות (לפי המסוף עצמו) וחגים.</p>
       ${learnedHtml}
     </details>`;
   renderPlanActions(plan);
