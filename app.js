@@ -812,13 +812,13 @@ function renderTerminalCard(t, index) {
   const fillClass = !onRoute ? "fill-none" : !hasTarget ? "fill-none" : loadAmount > 0 ? "fill-need" : "fill-ok";
   const fillText = !onRoute ? "לא בקו היום" : !hasTarget ? "יעד לא הוגדר" : loadAmount > 0 ? `למלא ${formatAmountK(loadAmount)}` : "תקין ✓";
   const moreOpen = openMoreIds.has(id);
-  // תקלה: יתרה מתחת לסף ההתראה = אדום קבוע; אין תקשורת = צהוב מהבהב.
+  // תקלה: יתרה מתחת לסף ההתראה = אדום מהבהב; אין תקשורת = צהוב מהבהב (שניהם - צהוב עם מסגרת אדומה).
   // ההבהוב נעצר כשנפתחת קריאה לטכנאי (הצבע נשאר)
   const isFault = noComm || isAlert;
   const techAt = Number(t.techCallAt) || 0;
   const techOpen = techAt > 0;
   const cls = [cardClasses, isAlert && !isHidden ? "alert" : "", isAlert ? "fault" : "", noComm ? "fault-comm" : "",
-    noComm && !techOpen ? "fault-blink" : "",
+    isFault && !techOpen ? "fault-blink" : "",
     !onRoute && !isFault ? "off-route" : "",
     moreOpen ? "show-more" : ""].filter(Boolean).join(" ");
   const faultWhy = [noComm ? '<span class="why-comm">📡 אין תקשורת</span>' : "", isAlert ? '<span class="why-low">💸 יתרה מתחת לסף</span>' : ""].filter(Boolean).join(" · ");

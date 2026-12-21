@@ -382,13 +382,18 @@
     }
     .terminal-card.alert { border-inline-start-color: var(--danger); background: #fffafa; }
     .terminal-card.done { opacity: 0.62; border-inline-start-color: var(--success); }
-    /* יתרה נמוכה - אדום קבוע */
+    /* יתרה נמוכה - אדום מהבהב */
     .terminal-card.fault { border: 2px solid var(--danger); border-inline-start-width: 6px; background: #fef2f2; opacity: 1; }
     /* אין תקשורת - צהוב מהבהב (אם גם היתרה נמוכה - המסגרת נשארת אדומה) */
     .terminal-card.fault-comm { border: 2px solid #eab308; border-inline-start-width: 6px; background: #fefce8; opacity: 1; }
     .terminal-card.fault.fault-comm { border-color: var(--danger); }
     @media (prefers-reduced-motion: no-preference) {
+      .terminal-card.fault.fault-blink { animation: faultBlink 1.1s ease-in-out infinite; }
       .terminal-card.fault-comm.fault-blink { animation: commBlink 1.1s ease-in-out infinite; }
+    }
+    @keyframes faultBlink {
+      0%, 100% { background: #fef2f2; box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
+      50% { background: #fecaca; box-shadow: 0 0 0 4px rgba(220, 38, 38, 0.5); }
     }
     @keyframes commBlink {
       0%, 100% { background: #fefce8; box-shadow: 0 0 0 0 rgba(234, 179, 8, 0); }
