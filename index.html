@@ -1172,6 +1172,19 @@
           <div id="planActionsCard" class="rep-card rep-card-main hidden">
             <h3 class="rep-card-title">🎯 יעדי מילוי לפי יום ביקור</h3>
             <p id="planStatusLine" class="rep-hint">טוען...</p>
+            <div class="rep-safety">
+              <span class="rule-group-label">מקדם ביטחון קבוע לכל המסופים</span>
+              <p class="rep-hint" style="margin:2px 0 6px;">היעד = הצפי עד הביקור הבא + האחוז הזה. לדוגמה: צפי ₪35,000 ומקדם 20% → יעד ₪42,000 (מעוגל ל-45K).</p>
+              <div class="rule-chips">
+                <button type="button" class="chip-btn" data-safety-pct="10">10%</button>
+                <button type="button" class="chip-btn" data-safety-pct="15">15%</button>
+                <button type="button" class="chip-btn" data-safety-pct="20">20%</button>
+                <button type="button" class="chip-btn" data-safety-pct="25">25%</button>
+                <button type="button" class="chip-btn" data-safety-pct="30">30%</button>
+                <label class="rep-hint" for="safetyPctInput" style="margin:0 4px 0 0;">אחר:</label>
+                <input id="safetyPctInput" type="number" inputmode="numeric" min="0" max="100" step="1" style="width:64px;" aria-label="מקדם ביטחון באחוזים" />
+              </div>
+            </div>
             <button id="applyPlanBtn" type="button" class="btn-primary rep-big" disabled>✅ החל יעדים לפי יום ביקור</button>
             <div class="rep-row">
               <label class="rep-switch" for="planAutoInput"><input id="planAutoInput" type="checkbox" /> עדכון אוטומטי כל לילה</label>
