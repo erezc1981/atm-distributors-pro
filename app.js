@@ -363,6 +363,21 @@ function getEffectiveTargetK(t) {
   return result;
 }
 
+// ימי משכורות (8–12) וקצבאות (26–29) בכל חודש. כשמקדימים/דוחים תשלום (למשל ביטוח לאומי) -
+// מוסיפים כאן את החודש: [יום ראשון, יום אחרון] של התקופה באותו חודש
+const PERIOD_OVERRIDES = {
+  allowances: { "2026-12": [23, 26] } // ביטוח לאומי הקדים את הקצבאות ל-23.12 (במקום 28.12)
+};
+function monthPeriodOfIso(iso) {
+  const dom = Number(iso.slice(8, 10));
+  const ym = iso.slice(0, 7);
+  const sal = PERIOD_OVERRIDES.salaries && PERIOD_OVERRIDES.salaries[ym];
+  if (sal ? dom >= sal[0] && dom <= sal[1] : dom >= 8 && dom <= 12) return "salaries";
+  const alw = PERIOD_OVERRIDES.allowances && PERIOD_OVERRIDES.allowances[ym];
+  if (alw ? dom >= alw[0] && dom <= alw[1] : dom >= 26 && dom <= 29) return "allowances";
+  return "regular";
+}
+
 // איזה חלק מהימים שהביקור מכסה (עד הביקור הבא) נופל בימי המשכורות (8–12) או הקצבאות (26–29)
 function periodShareOfSpan(period, dayIdx, daysList) {
   if (period !== "salaries" && period !== "allowances") return 0;
@@ -370,10 +385,7 @@ function periodShareOfSpan(period, dayIdx, daysList) {
   const rd = [...new Set(daysList && daysList.length ? daysList : routeDays)];
   const cover = rd.length ? nextRouteGap(dayIdx, rd) : 1;
   const start = visitDateFor(dayIdx);
-  const inPeriod = (d) => {
-    const dom = d.getDate();
-    return period === "salaries" ? dom >= 8 && dom <= 12 : dom >= 26 && dom <= 29;
-  };
+  const inPeriod = (d) => monthPeriodOfIso(localIsoDate(d)) === period;
   let n = 0;
   let hasPayday = false;
   for (let k = 0; k < cover; k++) {
@@ -577,7 +589,7 @@ function autoRulesFor(dayIdx) {
   // חגים ותוספת באחוזים - לא אוטומטיים; רק התקופה בחודש נבחרת לפי התאריך
   return {
     refillDay: String(dayIdx),
-    monthPeriod: dom >= 8 && dom <= 12 ? "salaries" : dom >= 26 && dom <= 29 ? "allowances" : "regular",
+    monthPeriod: monthPeriodOfIso(iso),
     jewishMode: "regular",
     arabMode: "regular",
     mixedMode: mixedModeFor(iso),
@@ -3433,8 +3445,7 @@ function isHolidayish(iso) {
 }
 // גם ימי משכורות (8-12) וקצבאות (26-29) לא נכנסים לבסיס, כי יש להם התאמה נפרדת בחישוב
 function isPlanSpecialDate(iso) {
-  const dom = Number(iso.slice(8, 10));
-  if ((dom >= 8 && dom <= 12) || (dom >= 26 && dom <= 29)) return true;
+  if (monthPeriodOfIso(iso) !== "regular") return true;
   return isHolidayish(iso);
 }
 
@@ -3605,8 +3616,7 @@ function computePlan(days, terminals) {
     const sinceMsT = Date.parse(lastDate) - 179 * 864e5;
     const tm = {};
     dates.filter((d) => Date.parse(d) >= sinceMsT && d >= first && !isHolidayish(d)).forEach((d) => {
-      const dom = Number(d.slice(8, 10));
-      const kind = dom >= 8 && dom <= 12 ? "sal" : dom >= 26 && dom <= 29 ? "alw" : "reg";
+      const kind = { salaries: "sal", allowances: "alw" }[monthPeriodOfIso(d)] || "reg";
       const b = tm[d.slice(0, 7)] = tm[d.slice(0, 7)] || { reg: [], sal: [], alw: [] };
       b[kind].push((days.get(d)[tid] || {}).withdrawn || 0);
     });
@@ -3633,8 +3643,7 @@ function computePlan(days, terminals) {
   const sinceMs = Date.parse(lastDate) - 179 * 864e5;
   const byMonth = {};
   dates.filter((d) => Date.parse(d) >= sinceMs && !isHolidayish(d)).forEach((d) => {
-    const dom = Number(d.slice(8, 10));
-    const kind = dom >= 8 && dom <= 12 ? "sal" : dom >= 26 && dom <= 29 ? "alw" : "reg";
+    const kind = { salaries: "sal", allowances: "alw" }[monthPeriodOfIso(d)] || "reg";
     const b = byMonth[d.slice(0, 7)] = byMonth[d.slice(0, 7)] || { reg: [], sal: [], alw: [] };
     b[kind].push(total(d));
   });
