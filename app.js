@@ -3571,8 +3571,8 @@ function computePlan(days, terminals) {
       const cover = nextRouteGap(r, rd);
       let expected = 0;
       for (let k = 0; k < cover; k++) expected += wAvg[(r + k) % 7];
-      // עיגול לחבילות של 5K כמו בהטענה: עולים לחבילה הבאה רק אם חסר יותר מ-₪2,000 (20 שטרות)
-      byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety) - 2000) / 5000) * 5) };
+      // עיגול לחבילות של 5K: עולים לחבילה הבאה רק אם היעד עובר אותה ביותר מ-₪500 (5 שטרות)
+      byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety) - 500) / 5000) * 5) };
     });
     // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך ממה שנמשך בפועל ב-4 השבועות האחרונים
     // באותו מספר ימים (אחוזון 90), כי הממוצע עוד לא הדביק את הקצב החדש
