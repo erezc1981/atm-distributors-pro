@@ -402,24 +402,13 @@ function periodShareOfSpan(period, dayIdx, daysList) {
   return n / cover;
 }
 
-// חוסר מותר מתחת ליעד: 5% מהיעד, לא פחות מ-1,000 ₪ (10 שטרות) ולא יותר מ-5,000 ₪ (חבילה)
-const SHORTFALL_PCT = 0.05;
-const SHORTFALL_MIN_ILS = 1000;
-const SHORTFALL_MAX_ILS = 5000;
-function allowedShortfallILS(targetAmount) {
-  return Math.min(SHORTFALL_MAX_ILS, Math.max(SHORTFALL_MIN_ILS, Math.round(targetAmount * SHORTFALL_PCT)));
-}
 function calcLoadAmountILS(balance, targetK) {
   if (targetK === null || targetK === undefined) return 0;
   const targetAmount = Number(targetK) * 1000;
   const currentBal = Number(balance ?? 0);
   const rawDiff = Math.max(0, targetAmount - currentBal);
-  // המפיץ מגיע עם חבילות של 5K ו-10K מהבנק ולא סופר שטרות. חוסר קטן מתחת ליעד מותר (ראה allowedShortfallILS):
-  // מטעינים את מספר החבילות הקטן ביותר שאחריו החוסר לא עובר את המותר. אם חסר יותר - חבילה נוספת (כלפי מעלה)
-  const allowed = allowedShortfallILS(targetAmount);
-  if (rawDiff <= allowed) return 0;
-  const roundedTo5k = Math.ceil((rawDiff - allowed) / 5000) * 5000;
-  return roundedTo5k > 0 ? roundedTo5k : 5000;
+  // בלי עיגול לחבילות של 5K: משלימים עד היעד, מעוגל כלפי מעלה לאלף שקל
+  return Math.ceil(rawDiff / 1000) * 1000;
 }
 
 // חבילת 5K מהבנק נדרשת רק להטענה שמסתיימת ב-5 אלף (5K, 15K, 25K...) - את השאר משלימים בחבילות של 10K
@@ -3261,7 +3250,7 @@ async function loadTrends() {
     const outage = span.length - good.length;
     const balance = Number(t.balance || 0);
     const daysLeft = curW > 0 ? balance / curW : null;
-    const recK = curW > 0 ? Math.max(5, Math.ceil((curW * cover * 1.15) / 5000) * 5) : null;
+    const recK = curW > 0 ? Math.max(1, Math.ceil((curW * cover * 1.15) / 1000)) : null;
     return { t, curW, curTx, trend, txTrend, daysLeft, recK, outage, compare };
   }).sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
 
@@ -3571,8 +3560,8 @@ function computePlan(days, terminals) {
       const cover = nextRouteGap(r, rd);
       let expected = 0;
       for (let k = 0; k < cover; k++) expected += wAvg[(r + k) % 7];
-      // עיגול לחבילות של 5K: עולים לחבילה הבאה רק אם היעד עובר אותה ביותר מ-₪500 (5 שטרות)
-      byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety) - 500) / 5000) * 5) };
+      // בלי עיגול לחבילות של 5K: היעד מעוגל כלפי מעלה לאלף שקל
+      byDay[r] = { cover, expected, k: Math.max(1, Math.ceil((expected * (1 + safety)) / 1000)) };
     });
     // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך ממה שנמשך בפועל ב-4 השבועות האחרונים
     // באותו מספר ימים (אחוזון 90), כי הממוצע עוד לא הדביק את הקצב החדש
@@ -3587,7 +3576,7 @@ function computePlan(days, terminals) {
         if (!span.some((x) => { const n = Number(x.slice(8, 10)); return n >= 8 && n <= 12; })) return;
         sal.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0));
       });
-      if (sal.length >= 3) byDay[r].capSal = Math.max(5, Math.ceil((Math.max(...sal) * 1.1) / 5000) * 5);
+      if (sal.length >= 3) byDay[r].capSal = Math.max(1, Math.ceil((Math.max(...sal) * 1.1) / 1000));
     });
     const ageDays = (Date.parse(lastDate) - Date.parse(first)) / 864e5;
     const floored = false; // היעד = צפי + מקדם קבוע בלבד (בלי הרמה לשיא של החודש האחרון)
@@ -3842,7 +3831,7 @@ async function syncPeriodPct(learned) {
 // ---------- עדכון אוטומטי של היעדים לפי יום ----------
 // העדכון העיקרי רץ כל לילה במנוע הסנכרון (CAS-ATM-Script/plan.py). כאן - גיבוי בכניסה לאתר, פעם בשבוע
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 8; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 9; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
