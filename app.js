@@ -3571,7 +3571,8 @@ function computePlan(days, terminals) {
       const cover = nextRouteGap(r, rd);
       let expected = 0;
       for (let k = 0; k < cover; k++) expected += wAvg[(r + k) % 7];
-      byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety)) / 5000) * 5) };
+      // עיגול לחבילות של 5K: עולים לחבילה הבאה רק אם היעד עובר אותה ביותר מ-₪500 (5 שטרות)
+      byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety) - 500) / 5000) * 5) };
     });
     // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך ממה שנמשך בפועל ב-4 השבועות האחרונים
     // באותו מספר ימים (אחוזון 90), כי הממוצע עוד לא הדביק את הקצב החדש
@@ -3841,7 +3842,7 @@ async function syncPeriodPct(learned) {
 // ---------- עדכון אוטומטי של היעדים לפי יום ----------
 // העדכון העיקרי רץ כל לילה במנוע הסנכרון (CAS-ATM-Script/plan.py). כאן - גיבוי בכניסה לאתר, פעם בשבוע
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 7; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 8; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
