@@ -1,0 +1,175 @@
+// בדיקות לחישובי הכסף של האתר. הרצה: node --test tests/*.test.js
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { loadApp } = require("./load-app.js");
+
+const app = loadApp();
+const load = (balance, targetK) => app.call("calcLoadAmountILS", balance, targetK);
+// מערכים ואובייקטים שנוצרו בתוך app.js שייכים להקשר אחר - משווים כערכים פשוטים
+const plain = (v) => JSON.parse(JSON.stringify(v));
+
+// ---------- סכום ההטענה ----------
+test("הטענה: דוגמאות בחבילות של 5K", () => {
+  const cases = [
+    // [יתרה, יעד באלפים, הטענה צפויה]
+    [8900, 15, 5000],    // חסר 6,100; אחרי 5K חסר 1,100 - מותר
+    [13000, 15, 0],      // חסר בדיוק 2,000 - לא מטעינים
+    [12900, 15, 5000],   // חסר 2,100 - מטעינים
+    [8000, 15, 5000],    // חסר 7,000; אחרי 5K חסר בדיוק 2,000 - מותר
+    [7900, 15, 10000],   // אחרי 5K היה חסר 2,100 - חבילה נוספת
+    [0, 15, 15000],
+    [0, 60, 60000],      // חוסר מותר 3,000 (5% מ-60K)
+    [57000, 60, 0],
+    [56900, 60, 5000],
+    [195000, 200, 0],    // החוסר המותר נעצר ב-5,000
+    [194900, 200, 5000]
+  ];
+  for (const [balance, target, expected] of cases) {
+    assert.equal(load(balance, target), expected, `יתרה ${balance}, יעד ${target}K`);
+  }
+});
+
+test("הטענה: בלי יעד, או כשהיתרה מעל היעד - אפס", () => {
+  assert.equal(load(5000, null), 0);
+  assert.equal(load(5000, undefined), 0);
+  assert.equal(load(20000, 15), 0);
+  assert.equal(load(15000, 15), 0);
+});
+
+test("הטענה: תמיד מספר החבילות הקטן ביותר שמספיק", () => {
+  for (let target = 5; target <= 200; target += 5) {
+    const allowed = Math.min(5000, Math.max(2000, target * 1000 * 0.05));
+    for (let balance = 0; balance <= target * 1000; balance += 700) {
+      const amount = load(balance, target);
+      const missing = target * 1000 - balance;
+      const where = `יתרה ${balance}, יעד ${target}K, הטענה ${amount}`;
+      assert.equal(amount % 5000, 0, where);
+      assert.ok(missing - amount <= allowed, `חסר יותר מדי: ${where}`);
+      if (amount > 0) assert.ok(missing - (amount - 5000) > allowed, `חבילה מיותרת: ${where}`);
+    }
+  }
+});
+
+test("ספירת חבילות 5K: רק סכומים שנגמרים ב-5 אלף", () => {
+  assert.equal(app.call("countPacks5k", [5000, 10000, 15000, 20000, 0, null]), 2);
+});
+
+// ---------- תקופות בחודש ----------
+test("תקופות: משכורות 8-12, קצבאות 26-29, השאר רגיל", () => {
+  const period = (iso) => app.call("monthPeriodOfIso", iso);
+  for (const [day, expected] of [["07", "regular"], ["08", "salaries"], ["12", "salaries"], ["13", "regular"],
+    ["25", "regular"], ["26", "allowances"], ["29", "allowances"], ["30", "regular"]]) {
+    assert.equal(period(`2026-11-${day}`), expected, day);
+  }
+});
+
+test("תקופות: בדצמבר 2026 הקצבאות הוקדמו ל-23-26", () => {
+  const period = (iso) => app.call("monthPeriodOfIso", iso);
+  assert.equal(period("2026-12-22"), "regular");
+  assert.equal(period("2026-12-23"), "allowances");
+  assert.equal(period("2026-12-26"), "allowances");
+  assert.equal(period("2026-12-28"), "regular");
+});
+
+// ---------- היעד בפועל ----------
+// "היום" בבדיקות האלה: יום ראשון. ימי קו: ראשון, שלישי, חמישי
+function targetFor(terminal, { rules = {}, manual = false, today = "2026-11-15" } = {}) {
+  return loadApp(today).run(`
+    routeDays = [0, 2, 4];
+    manualOnly = args.manual;
+    activeRules = { refillDay: "0", monthPeriod: "regular", jewishMode: "regular", arabMode: "regular", mixedMode: "regular", extraPct: "0", ...args.rules };
+    return getEffectiveTargetK(args.terminal);`, { terminal, rules, manual });
+}
+
+test("יעד: אין יעד, יעד כללי ויעד לפי יום", () => {
+  assert.equal(targetFor({}), null);
+  assert.equal(targetFor({ baseTargetK: 20 }), 20);
+  assert.equal(targetFor({ baseTargetK: 20, targetByDay: { 0: { k: 35 } } }), 35);
+  assert.equal(targetFor({ baseTargetK: 20, targetByDay: { 2: { k: 35 } } }), 20);
+});
+
+test("יעד: חג משפיע לפי המגזר", () => {
+  const rules = { jewishMode: "holiday", mixedMode: "holiday" };
+  assert.equal(targetFor({ baseTargetK: 100, sector: "jewish" }, { rules }), 70);
+  assert.equal(targetFor({ baseTargetK: 100, sector: "haredi" }, { rules }), 70);
+  assert.equal(targetFor({ baseTargetK: 100, sector: "arab" }, { rules }), 130);
+  assert.equal(targetFor({ baseTargetK: 100, sector: "mixed" }, { rules }), 85);
+  assert.equal(targetFor({ baseTargetK: 100, sector: "none" }, { rules }), 100);
+});
+
+test("יעד: מצב ידני מתעלם מחגים ומשכורות, ומשאיר תוספת ידנית", () => {
+  const rules = { jewishMode: "holiday", monthPeriod: "salaries", extraPct: "25" };
+  assert.equal(targetFor({ baseTargetK: 100 }, { rules, manual: true }), 125);
+});
+
+test("יעד: תוספת משכורות מלאה רק כשהביקור מכסה את ה-10 לחודש", () => {
+  const rules = { monthPeriod: "salaries" };
+  // ראשון 8.11.2026, עד שלישי ה-10: שני ימים (8, 9) - חצי מהתוספת של 15%
+  assert.equal(targetFor({ baseTargetK: 100 }, { rules, today: "2026-11-08" }), 108);
+  // ראשון 10.1.2027 - ה-10 בתוך הביקור
+  assert.equal(targetFor({ baseTargetK: 100 }, { rules, today: "2027-01-10" }), 115);
+  // האחוז של המסוף עצמו קודם לאחוז של הקו
+  assert.equal(targetFor({ baseTargetK: 100, periodPct: { salaries: 40 } }, { rules, today: "2027-01-10" }), 140);
+});
+
+test("יעד: תקרת משכורות לא מורידה מתחת ליעד הרגיל", () => {
+  const opts = { rules: { monthPeriod: "salaries" }, today: "2027-01-10" };
+  assert.equal(targetFor({ targetByDay: { 0: { k: 100, capSal: 105 } } }, opts), 105);
+  assert.equal(targetFor({ targetByDay: { 0: { k: 100, capSal: 80 } } }, opts), 100);
+});
+
+// ---------- תכנון היעדים מההיסטוריה ----------
+// 9 שבועות, 1,000 ש"ח ביום, בתקופה בלי חגים. badDays: ימים בלי אף משיכה
+function planFor(badDays = [], daysCount = 63) {
+  const list = [];
+  for (let i = 0; i < daysCount; i++) {
+    const iso = new Date(Date.UTC(2026, 9, 11 + i)).toISOString().slice(0, 10);
+    list.push([iso, { 101: { tx: 5, withdrawn: badDays.includes(iso) ? 0 : 1000 } }]);
+  }
+  return plain(app.run(`
+    routeDays = [0, 2, 4]; safetyPct = 20;
+    return computePlan(new Map(args.list), [{ id: "101" }]).rows[0];`, { list }));
+}
+
+test("תכנון: צפי עד הביקור הבא, מקדם ביטחון ועיגול ל-5K", () => {
+  const row = planFor();
+  assert.equal(row.enough, true);
+  assert.deepEqual([row.byDay[0].cover, row.byDay[2].cover, row.byDay[4].cover], [2, 2, 3]);
+  assert.deepEqual([row.byDay[0].expected, row.byDay[4].expected], [2000, 3000]);
+  assert.deepEqual([row.byDay[0].k, row.byDay[4].k], [5, 5]);
+});
+
+test("תכנון: ימי תקלה לא מורידים את הממוצע", () => {
+  assert.equal(planFor(["2026-11-16", "2026-11-17", "2026-11-18"]).overall, 1000);
+});
+
+test("תכנון: בלי מספיק היסטוריה אין המלצה", () => {
+  assert.equal(planFor([], 10).enough, false);
+});
+
+// ---------- קריאת דוחות ----------
+test("דוחות: קריאת ייצוא מכספונט עם תאריך ישראלי וסכומים עם פסיקים", () => {
+  const table = app.call("csvToRows", '\uFEFFמסוף,שם,ת. ערך,עסקאות,סכום\n12345,"חנות, מרכז",05/11/2026,12,"4,300"\nסה"כ,,,12,"4,300"\n');
+  assert.deepEqual(plain(app.call("parseHistoryRows", table)),
+    [{ tid: "12345", name: "חנות, מרכז", date: "2026-11-05", tx: 12, withdrawn: 4300 }]);
+});
+
+test("דוחות: תאריך של Excel כמספר סידורי", () => {
+  const rows = app.call("parseHistoryRows", [["terminal", "name", "date", "transactions", "amount"], ["12345.0", "א", "46331", "3", "900"]]);
+  assert.equal(rows[0].date, "2026-11-05");
+  assert.equal(rows[0].tid, "12345");
+});
+
+test("דוחות: קובץ בלי הכותרות הנדרשות נדחה", () => {
+  assert.throws(() => app.call("parseHistoryRows", [["a", "b"], ["1", "2"]]), /כותרות/);
+});
+
+// ---------- מחירון ואבטחת תצוגה ----------
+test("מחירון: גבולות המסלולים לפי מספר מסופים", () => {
+  const price = (n) => app.call("tierFor", n).monthly;
+  assert.deepEqual([1, 20, 21, 50, 51, 100, 101, 200, 201].map(price), [29, 29, 49, 49, 79, 79, 119, 119, 179]);
+});
+
+test("escapeHtml מנטרל קוד בשמות ובהערות", () => {
+  assert.equal(app.call("escapeHtml", `<img src=x onerror="a('b')">&`), "&lt;img src=x onerror=&quot;a(&#39;b&#39;)&quot;&gt;&amp;");
+});
