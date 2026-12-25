@@ -76,7 +76,9 @@ service cloud.firestore {
             && d.periodPct.allowances is number && d.periodPct.allowances >= 0 && d.periodPct.allowances <= 100))
         && (!('planAuto' in d) || (d.planAuto is map
             && d.planAuto.keys().hasOnly(['enabled', 'at'])
-            && d.planAuto.enabled is bool && d.planAuto.at is number));
+            && d.planAuto.enabled is bool && d.planAuto.at is number))
+        // מקדם ביטחון באחוזים לכל המסופים
+        && (!('safetyPct' in d) || (d.safetyPct is number && d.safetyPct >= 0 && d.safetyPct <= 100));
     }
 
     function changedKeys() {
@@ -294,11 +296,11 @@ service cloud.firestore {
         allow read: if ownerOrActiveDriver(uid);
         allow create: if isOwner(uid)
           && hasValidSub(uid)
-          && request.resource.data.keys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct', 'planAuto'])
+          && request.resource.data.keys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct', 'planAuto', 'safetyPct'])
           && validRoute(request.resource.data);
         allow update: if isOwner(uid)
           && hasValidSub(uid)
-          && changedKeys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct', 'planAuto'])
+          && changedKeys().hasOnly(['days', 'updatedAt', 'calcModes', 'periodPct', 'planAuto', 'safetyPct'])
           && validRoute(request.resource.data);
       }
 

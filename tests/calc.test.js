@@ -1,6 +1,8 @@
 // בדיקות לחישובי הכסף של האתר. הרצה: node --test tests/*.test.js
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { loadApp } = require("./load-app.js");
 
 const app = loadApp();
@@ -172,4 +174,20 @@ test("מחירון: גבולות המסלולים לפי מספר מסופים",
 
 test("escapeHtml מנטרל קוד בשמות ובהערות", () => {
   assert.equal(app.call("escapeHtml", `<img src=x onerror="a('b')">&`), "&lt;img src=x onerror=&quot;a(&#39;b&#39;)&quot;&gt;&amp;");
+});
+
+// ---------- התאמה בין האתר לכללי Firestore ----------
+test("כללים: כל שדה שהאתר שומר ב-settings/route מותר ב-firestore.rules", () => {
+  const read = (f) => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+  const saved = new Set();
+  for (const m of read("app.js").matchAll(/\.doc\("route"\)\s*\.set\(\{([\s\S]*?)\}, \{ merge: true \}\)/g)) {
+    let body = m[1];
+    while (/\{[^{}]*\}/.test(body)) body = body.replace(/\{[^{}]*\}/g, "0"); // רק השדות העליונים
+    body.split(",").map((x) => x.split(":")[0].trim()).filter(Boolean).forEach((k) => saved.add(k));
+  }
+  assert.ok(saved.has("days") && saved.has("safetyPct"), "לא נמצאו השמירות ב-app.js");
+  const block = read("firestore.rules").split("match /settings/route {")[1].split("match /")[0];
+  const lists = [...block.matchAll(/hasOnly\(\[([^\]]*)\]\)/g)].map((m) => m[1].match(/\w+/g));
+  assert.equal(lists.length, 2); // יצירה ועדכון
+  for (const list of lists) for (const key of saved) assert.ok(list.includes(key), `השדה ${key} חסר בכללים`);
 });
