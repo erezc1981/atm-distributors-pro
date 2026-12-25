@@ -402,9 +402,9 @@ function periodShareOfSpan(period, dayIdx, daysList) {
   return n / cover;
 }
 
-// חוסר מותר מתחת ליעד: 5% מהיעד, לא פחות מ-1,000 ₪ (10 שטרות) ולא יותר מ-5,000 ₪ (חבילה)
+// חוסר מותר מתחת ליעד: 5% מהיעד, לא פחות מ-2,000 ₪ (20 שטרות) ולא יותר מ-5,000 ₪ (חבילה)
 const SHORTFALL_PCT = 0.05;
-const SHORTFALL_MIN_ILS = 1000;
+const SHORTFALL_MIN_ILS = 2000;
 const SHORTFALL_MAX_ILS = 5000;
 function allowedShortfallILS(targetAmount) {
   return Math.min(SHORTFALL_MAX_ILS, Math.max(SHORTFALL_MIN_ILS, Math.round(targetAmount * SHORTFALL_PCT)));
