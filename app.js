@@ -790,6 +790,8 @@ function renderTerminalCard(t, index) {
   const sectorClass = "sector-" + sector;
 
   const paperNeeded = Boolean(t.paperRollNeeded);
+  const batteryNeeded = Boolean(t.batteryNeeded);
+  const doneAt = Number(t.lastRefilledAt) || 0;
   // תקינות מסוף: תקשורת אחרונה מעל 5 שעות (רק 06:00-24:00), אין עסקאות עד 12:00 (כמו בהתראות הוואטסאפ)
   // במגזר חרדי: בשבת ובחג אין התראות תקינות, ואחריהם סופרים מסוף השבת/החג
   const lastComm = Number(t.lastCommAt) || 0;
@@ -837,6 +839,7 @@ function renderTerminalCard(t, index) {
 
   return `
     <article class="${cls}" data-terminal-id="${safeIdAttr}">
+      ${isDone ? `<div class="tc-done">✅ הוטען${doneAt ? ` <span>· ${new Date(doneAt).toLocaleTimeString("he-IL", { hour: "2-digit", minute: "2-digit" })}</span>` : ""}</div>` : ""}
       <div class="tc-top">
         <span class="row-index">${index + 1}</span>
         <div class="tc-name">
@@ -845,6 +848,14 @@ function renderTerminalCard(t, index) {
             <div class="terminal-title">${safeName}</div>
           </div>
           <div class="tc-sub">מזהה ${safeIdText} · סף ₪${threshold}</div>
+          <div class="tc-mini">${[
+            noComm ? '<span class="m-bad">📡 אין תקשורת</span>' : "",
+            isAlert ? '<span class="m-bad">💸 מתחת לסף</span>' : "",
+            techOpen ? '<span class="m-warn">🔧 טכנאי</span>' : "",
+            paperNeeded ? '<span class="m-warn">🧻 נייר</span>' : "",
+            batteryNeeded ? '<span class="m-warn">🔋 סוללה</span>' : "",
+            noteText ? "<span>📝 הערה</span>" : ""
+          ].join("")}</div>
         </div>
         <div class="tc-balance${isAlert && !isHidden ? " low" : ""}">
           <div class="tc-balance-val">₪${balanceFormatted}</div>
@@ -854,6 +865,7 @@ function renderTerminalCard(t, index) {
       <div class="tc-chips">
         <span class="chip sector-badge ${sectorClass}">${sectorLabel}</span>
         ${paperNeeded ? `<button type="button" class="chip chip-warn" title="לחץ לביטול" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 נייר להחלפה</button>` : ""}
+        ${batteryNeeded ? `<button type="button" class="chip chip-warn" title="לחץ לביטול" data-act="toggleBattery" data-id="${safeIdAttr}">🔋 סוללה להחלפה</button>` : ""}
         ${isHidden ? `<span class="chip chip-muted">מוסתר</span>` : ""}
         ${noComm && !isHidden ? `<span class="chip chip-offline" title="תקשורת אחרונה: ${hhmm(lastComm)}">📡 אין תקשורת מ-${hhmm(lastComm)}</span>` : ""}
         ${noActivity && !isHidden ? `<span class="chip chip-warn">💤 אין פעילות היום</span>` : ""}
@@ -863,7 +875,7 @@ function renderTerminalCard(t, index) {
         ${lastComm > 0 && !noComm && !isHidden ? `<span class="chip chip-comm" title="תקשורת אחרונה לפי כספונט">📡 תקשורת ${commTimeLabel(lastComm)}</span>` : ""}
       </div>
       ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ ${faultWhy}</span></div>` : ""}
-      ${noteText ? `<button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button>` : ""}
+      ${noteText ? `<div class="tc-note-row"><button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button><button type="button" class="tc-note-x" title="מחק את כל ההערה" aria-label="מחק את ההערה" data-act="clearTerminalNote" data-id="${safeIdAttr}">✕</button></div>` : ""}
       <div class="tc-actions">
         <div class="tc-fill ${fillClass}">
           <span class="tc-fill-main">${fillText}</span>
@@ -876,6 +888,7 @@ function renderTerminalCard(t, index) {
         <button type="button" class="owner-only" data-act="openSectorPicker" data-id="${safeIdAttr}">🏷️ מגזר: ${sectorLabel}</button>
         <button type="button" class="owner-only" data-act="openVisitDaysPicker" data-id="${safeIdAttr}">📅 ימי ביקור: ${hasOwnVisitDays(t) ? terminalDays(t).map((d) => DAYS[d]).join(", ") : "כמו הקו"}</button>
         <button type="button" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 ${paperNeeded ? "בטל סימון נייר" : "נגמר נייר"}</button>
+        <button type="button" data-act="toggleBattery" data-id="${safeIdAttr}">🔋 ${batteryNeeded ? "בטל סימון סוללה" : "החלפת סוללה"}</button>
         <button type="button"${techOpen ? "" : ' class="tech-btn"'} data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 ${techOpen ? "הטכנאי טיפל - סגור קריאה" : "נפתחה קריאה לטכנאי"}</button>
         <button type="button" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${noteText ? "ערוך הערה" : "הוסף הערה"}</button>
         <button type="button" data-act="editLocation" data-id="${safeIdAttr}">📍 ${hasLocation(t) ? "עדכן מיקום" : "הוסף מיקום"}${t.photoAt ? " · 📷" : " / תמונה"}</button>
@@ -938,6 +951,7 @@ function updateStatsAndList(allTerminals) {
     listEl.innerHTML = `<div class="panel status-note">${escapeHtml(emptyText)}</div>`;
   } else {
     listEl.innerHTML = listed.map((t, idx) => renderTerminalCard(t, idx)).join("");
+    setTimeout(loadWeather, 0); // אחרי שכל הקוד נטען
   }
 
   const totalBalance = filtered.reduce((acc, t) => acc + Number(t.balance ?? 0), 0);
@@ -1080,6 +1094,32 @@ window.togglePaperRoll = async function (terminalId) {
     .collection("terminals")
     .doc(String(terminalId))
     .set({ paperRollNeeded: nextState }, { merge: true });
+};
+
+window.toggleBattery = async function (terminalId) {
+  if (!guardWrite()) return;
+  const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
+  if (!t) return;
+  try {
+    await db.collection("distributors").doc(dataUid).collection("terminals").doc(String(terminalId))
+      .set({ batteryNeeded: !Boolean(t.batteryNeeded) }, { merge: true });
+  } catch (err) {
+    alert(errorHe(err, "השמירה נכשלה"));
+  }
+};
+
+// ✕ ליד ההערה: מוחק את כל ההערה בלחיצה אחת
+window.clearTerminalNote = async function (terminalId) {
+  if (!guardWrite()) return;
+  const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
+  if (!t || !String(t.notes ?? "").trim()) return;
+  if (!confirm(`למחוק את כל ההערה של ${t.name || terminalId}?`)) return;
+  try {
+    await db.collection("distributors").doc(dataUid).collection("terminals").doc(String(terminalId))
+      .set({ notes: "" }, { merge: true });
+  } catch (err) {
+    alert(errorHe(err, "המחיקה נכשלה"));
+  }
 };
 
 // הסתרת מסופים בוטלה: מסופים שהוסתרו בעבר חוזרים לרשימה (גם בהתראות שהשרת שולח)
@@ -1974,7 +2014,7 @@ document.getElementById("whatsappBtn").addEventListener("click", () => {
       : (targetK === null
         ? "יעד לא הוגדר"
         : (loadAmt > 0 ? `למלא ${formatAmountK(loadAmt)}` : "תקין (0)"));
-    const paperPart = t.paperRollNeeded ? " | 🧻 נייר להחלפה" : "";
+    const paperPart = (t.paperRollNeeded ? " | 🧻 נייר להחלפה" : "") + (t.batteryNeeded ? " | 🔋 סוללה להחלפה" : "");
     const notePart = t.notes ? ` | הערות: ${t.notes}` : "";
     lines.push(`${idx + 1}. ${t.name} (${t.id}): במחסנית ₪${formatAmountILS(t.balance)} | עסקאות מחצות: ${formatAmountILS(getTerminalTxMidnight(t))} | יעד ${targetLabel} | ${statusText}${paperPart}${notePart}`);
   });
@@ -1990,10 +2030,12 @@ document.getElementById("sendNotesBtn").addEventListener("click", () => {
   visible.forEach((t, idx) => {
     const note = String(t.notes ?? "").trim();
     const paper = Boolean(t.paperRollNeeded);
-    if (!note && !paper) return;
+    const battery = Boolean(t.batteryNeeded);
+    if (!note && !paper && !battery) return;
     if (paper) paperCount += 1;
     const lines = [`*${idx + 1}. ${t.name || t.id}* (${t.id})`];
     if (paper) lines.push("   🧻 נייר להחלפה");
+    if (battery) lines.push("   🔋 סוללה להחלפה");
     if (note) note.split(/\r?\n/).filter((l) => l.trim()).forEach((l) => lines.push(`   📝 ${l.trim()}`));
     items.push(lines.join("\n"));
   });
@@ -4316,7 +4358,7 @@ auth.onAuthStateChanged((user) => {
 });
   
 // לחיצות בכרטיסי המסופים (במקום onclick בתוך ה-HTML - מאפשר מדיניות אבטחת תוכן קשיחה)
-const CARD_ACTIONS = ["openVisitDaysPicker", "openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
+const CARD_ACTIONS = ["openVisitDaysPicker", "openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","toggleBattery","clearTerminalNote","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn || !CARD_ACTIONS.includes(btn.dataset.act)) return;
@@ -4324,3 +4366,104 @@ document.addEventListener("click", (e) => {
   if (typeof fn !== "function") return;
   if (btn.dataset.arg !== undefined) fn(btn.dataset.id, Number(btn.dataset.arg)); else fn(btn.dataset.id);
 });
+
+
+// ===== מצב יום / לילה (theme.js קובע לפני הטעינה) =====
+function syncThemeBtn() {
+  const dark = document.documentElement.getAttribute("data-theme") === "dark";
+  const b = document.getElementById("themeBtn");
+  if (b) { b.textContent = dark ? "☀️" : "🌙"; b.setAttribute("aria-label", dark ? "מצב יום" : "מצב לילה"); }
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute("content", dark ? "#020617" : "#0f172a");
+}
+document.getElementById("themeBtn").addEventListener("click", () => {
+  const next = document.documentElement.getAttribute("data-theme") === "dark" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", next);
+  try { localStorage.setItem("atm_theme", next); } catch (e) { /* בלי אחסון */ }
+  syncThemeBtn();
+});
+syncThemeBtn();
+
+// ===== תצוגה: פרטני / רשימה (נשמר במכשיר) =====
+let viewMode = "cards";
+try { viewMode = localStorage.getItem("atm_view") === "list" ? "list" : "cards"; } catch (e) { /* בלי אחסון */ }
+function applyViewMode() {
+  document.getElementById("terminalsList").classList.toggle("list-view", viewMode === "list");
+  document.querySelectorAll("[data-view-mode]").forEach((b) => {
+    const on = b.getAttribute("data-view-mode") === viewMode;
+    b.classList.toggle("active", on);
+    b.setAttribute("aria-checked", on ? "true" : "false");
+  });
+}
+document.querySelectorAll("[data-view-mode]").forEach((b) => b.addEventListener("click", () => {
+  viewMode = b.getAttribute("data-view-mode");
+  try { localStorage.setItem("atm_view", viewMode); } catch (e) { /* בלי אחסון */ }
+  applyViewMode();
+}));
+applyViewMode();
+
+// ===== מזג אוויר לשבוע (Open-Meteo, בלי מפתח). מיקום: מרכז המסופים שיש להם מיקום, אחרת ירושלים =====
+const WEATHER_TTL_MS = 3 * 3600 * 1000;
+let weatherLoading = false;
+let weatherShownAt = 0;
+function weatherPlace() {
+  const pts = currentTerminals.filter((t) => Number.isFinite(t.lat) && Number.isFinite(t.lng));
+  if (!pts.length) return { lat: 31.77, lng: 35.21 };
+  return {
+    lat: Math.round((pts.reduce((s, t) => s + t.lat, 0) / pts.length) * 100) / 100,
+    lng: Math.round((pts.reduce((s, t) => s + t.lng, 0) / pts.length) * 100) / 100
+  };
+}
+function weatherIcon(code) {
+  if (code === 0) return "☀️";
+  if (code <= 2) return "🌤️";
+  if (code === 3) return "☁️";
+  if (code === 45 || code === 48) return "🌫️";
+  if (code >= 95) return "⛈️";
+  if ((code >= 71 && code <= 77) || code === 85 || code === 86) return "❄️";
+  if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return code >= 63 && code !== 80 ? "🌧️" : "🌦️";
+  return "🌥️";
+}
+function renderWeather(data) {
+  const box = document.getElementById("weatherCard");
+  const d = data && data.daily;
+  if (!box || !d || !Array.isArray(d.time) || !d.time.length) return;
+  const today = localIsoDate(new Date());
+  const days = d.time.map((iso, i) => {
+    const wd = new Date(iso + "T12:00:00").getDay();
+    const rain = Number(d.precipitation_probability_max && d.precipitation_probability_max[i]);
+    return `<div class="w-day${iso === today ? " today" : ""}">
+      <div class="w-name">${iso === today ? "היום" : DAYS[wd]}</div>
+      <div class="w-ico" aria-hidden="true">${weatherIcon(Number(d.weathercode[i]))}</div>
+      <div class="w-temp">${Math.round(d.temperature_2m_max[i])}° <small>${Math.round(d.temperature_2m_min[i])}°</small></div>
+      <div class="w-rain">${Number.isFinite(rain) && rain >= 20 ? `💧${rain}%` : ""}</div>
+    </div>`;
+  }).join("");
+  box.innerHTML = `<div class="weather-head"><span>🌤️ מזג אוויר לשבוע</span><span>${escapeHtml(data.placeLabel || "")}</span></div><div class="weather-days">${days}</div>`;
+  box.classList.remove("hidden");
+  weatherShownAt = Date.now();
+}
+async function loadWeather() {
+  if (weatherLoading || Date.now() - weatherShownAt < WEATHER_TTL_MS) return;
+  const place = weatherPlace();
+  const key = `atm_weather_${place.lat}_${place.lng}`;
+  try {
+    const cached = JSON.parse(localStorage.getItem(key) || "null");
+    if (cached && Date.now() - cached.at < WEATHER_TTL_MS && cached.data) { renderWeather(cached.data); return; }
+  } catch (e) { /* בלי אחסון */ }
+  weatherLoading = true;
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lng}` +
+      "&daily=weathercode,temperature_2m_max,temperature_2m_min,precipitation_probability_max&timezone=Asia%2FJerusalem&forecast_days=7";
+    const res = await fetch(url);
+    if (!res.ok) throw new Error("weather " + res.status);
+    const data = await res.json();
+    data.placeLabel = currentTerminals.some((t) => Number.isFinite(t.lat)) ? "לפי אזור המסופים" : "ירושלים";
+    renderWeather(data);
+    try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch (e) { /* לא חובה */ }
+  } catch (err) {
+    console.warn("weather:", err && err.message);
+  } finally {
+    weatherLoading = false;
+  }
+}

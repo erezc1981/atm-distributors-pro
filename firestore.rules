@@ -200,14 +200,14 @@ service cloud.firestore {
         allow read: if ownerOrActiveDriver(uid);
         // מסופים נוצרים ע"י הסנכרון בלבד
         allow create, delete: if false;
-        // מפיץ: כל שדות הניהול. עובד: רק הטענה, נייר והערות.
+        // מפיץ: כל שדות הניהול. עובד: רק הטענה, נייר, סוללה והערות.
         allow update: if hasValidSub(uid) && (
           (isOwner(uid)
             && changedKeys().hasOnly([
                  'sector', 'paperRollNeeded', 'threshold', 'notes', 'baseTargetK',
                  'refilled', 'lastRefilledAt', 'lastRefillId', 'hidden', 'order',
                  'address', 'lat', 'lng', 'locationAt', 'photoAt', 'targetByDay', 'manualTarget',
-                 'techCallAt', 'techCallBy', 'periodPct', 'visitDays'
+                 'techCallAt', 'techCallBy', 'periodPct', 'visitDays', 'batteryNeeded'
                ])
             && validNotes(request.resource.data)
             && validLocation(request.resource.data)
@@ -228,10 +228,11 @@ service cloud.firestore {
             && (!('targetByDay' in changedKeys()) || !('targetByDay' in request.resource.data)
                 || (request.resource.data.targetByDay is map && request.resource.data.targetByDay.size() <= 7
                     && request.resource.data.targetByDay.keys().hasOnly(['0', '1', '2', '3', '4', '5', '6'])))
+            && (!('batteryNeeded' in changedKeys()) || request.resource.data.batteryNeeded is bool)
             && (!('hidden' in changedKeys()) || request.resource.data.hidden is bool)
             && (!('order' in changedKeys()) || (request.resource.data.order is int && request.resource.data.order >= 0 && request.resource.data.order <= 10000)))
           || (isDriverOf(uid)
-            && changedKeys().hasOnly(['paperRollNeeded', 'notes', 'refilled', 'lastRefilledAt', 'lastRefillId',
+            && changedKeys().hasOnly(['paperRollNeeded', 'batteryNeeded', 'notes', 'refilled', 'lastRefilledAt', 'lastRefillId',
                                       'address', 'lat', 'lng', 'locationAt', 'photoAt', 'techCallAt', 'techCallBy'])
             && validTechCall(request.resource.data)
             && validNotes(request.resource.data)
