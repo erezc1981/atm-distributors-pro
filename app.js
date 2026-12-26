@@ -849,6 +849,7 @@ function renderTerminalCard(t, index) {
           </div>
           <div class="tc-sub">מזהה ${safeIdText} · סף ₪${threshold}</div>
           <div class="tc-mini">${[
+            `<span>🧾 ${formatAmountILS(txMidnight)} עסקאות</span>`,
             noComm ? '<span class="m-bad">📡 אין תקשורת</span>' : "",
             isAlert ? '<span class="m-bad">💸 מתחת לסף</span>' : "",
             techOpen ? '<span class="m-warn">🔧 טכנאי</span>' : "",
@@ -4402,17 +4403,20 @@ document.querySelectorAll("[data-view-mode]").forEach((b) => b.addEventListener(
 }));
 applyViewMode();
 
-// ===== מזג אוויר לשבוע (Open-Meteo, בלי מפתח). מיקום: מרכז המסופים שיש להם מיקום, אחרת ירושלים =====
+// ===== מזג אוויר לשבוע (Open-Meteo, בלי מפתח). לפי המקום שבו המפיץ נמצא (מיקום הטלפון), ואם אין אישור - ירושלים =====
 const WEATHER_TTL_MS = 3 * 3600 * 1000;
 let weatherLoading = false;
 let weatherShownAt = 0;
 function weatherPlace() {
-  const pts = currentTerminals.filter((t) => Number.isFinite(t.lat) && Number.isFinite(t.lng));
-  if (!pts.length) return { lat: 31.77, lng: 35.21 };
-  return {
-    lat: Math.round((pts.reduce((s, t) => s + t.lat, 0) / pts.length) * 100) / 100,
-    lng: Math.round((pts.reduce((s, t) => s + t.lng, 0) / pts.length) * 100) / 100
-  };
+  const fallback = { lat: 31.77, lng: 35.21, label: "ירושלים" };
+  if (!navigator.geolocation) return Promise.resolve(fallback);
+  return new Promise((resolve) => {
+    navigator.geolocation.getCurrentPosition(
+      (pos) => resolve({ lat: Math.round(pos.coords.latitude * 10) / 10, lng: Math.round(pos.coords.longitude * 10) / 10, label: "לפי המיקום שלך" }),
+      () => resolve(fallback),
+      { maximumAge: 6 * 3600 * 1000, timeout: 8000 }
+    );
+  });
 }
 function weatherIcon(code) {
   if (code === 0) return "☀️";
@@ -4445,7 +4449,9 @@ function renderWeather(data) {
 }
 async function loadWeather() {
   if (weatherLoading || Date.now() - weatherShownAt < WEATHER_TTL_MS) return;
-  const place = weatherPlace();
+  weatherLoading = true;
+  const place = await weatherPlace();
+  weatherLoading = false;
   const key = `atm_weather_${place.lat}_${place.lng}`;
   try {
     const cached = JSON.parse(localStorage.getItem(key) || "null");
@@ -4458,7 +4464,7 @@ async function loadWeather() {
     const res = await fetch(url);
     if (!res.ok) throw new Error("weather " + res.status);
     const data = await res.json();
-    data.placeLabel = currentTerminals.some((t) => Number.isFinite(t.lat)) ? "לפי אזור המסופים" : "ירושלים";
+    data.placeLabel = place.label;
     renderWeather(data);
     try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), data })); } catch (e) { /* לא חובה */ }
   } catch (err) {
