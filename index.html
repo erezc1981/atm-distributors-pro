@@ -713,7 +713,10 @@
     .sector-opt.active { outline: 3px solid var(--primary); outline-offset: 2px; }
     .terminal-card.off-route { opacity: 0.55; }
     .chip-route-off { background: var(--soft2); color: var(--text); border-color: var(--border2); font-weight: 700; }
-    .chip-comm { background: var(--success-soft); color: #065f46; border-color: #a7f3d0; font-weight: 700; }
+    .chip-comm { background: var(--success-soft); color: var(--success-text); border-color: #a7f3d0; font-weight: 700; }
+    html[data-theme="dark"] .chip-comm { border-color: #15803d; }
+    html[data-theme="dark"] .chip-tx { border-color: #1d4ed8; }
+    html[data-theme="dark"] .chip-offline { border-color: #7f1d1d; }
     .chip-tx { background: var(--primary-soft2); color: var(--primary-text); border-color: #93c5fd; font-weight: 800; }
     .trend-row[data-tid] { cursor: pointer; }
     .trend-row[data-tid]:hover, .trend-row[data-tid]:focus-visible { background: var(--soft); outline: 2px solid var(--primary); outline-offset: 1px; }
