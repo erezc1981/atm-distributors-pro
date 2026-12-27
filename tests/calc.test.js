@@ -121,15 +121,15 @@ test("יעד: תקרת משכורות לא מורידה מתחת ליעד הרג
 });
 
 // ---------- תכנון היעדים מההיסטוריה ----------
-// 9 שבועות, 1,000 ש"ח ביום, בתקופה בלי חגים. badDays: ימים בלי אף משיכה
-function planFor(badDays = [], daysCount = 63) {
+// 9 שבועות, 1,000 ש"ח ביום, בתקופה בלי חגים. badDays: ימים בלי אף משיכה; amounts: סכום אחר ליום מסוים
+function planFor(badDays = [], daysCount = 63, amounts = () => 1000) {
   const list = [];
   for (let i = 0; i < daysCount; i++) {
     const iso = new Date(Date.UTC(2026, 9, 11 + i)).toISOString().slice(0, 10);
-    list.push([iso, { 101: { tx: 5, withdrawn: badDays.includes(iso) ? 0 : 1000 } }]);
+    list.push([iso, { 101: { tx: 5, withdrawn: badDays.includes(iso) ? 0 : amounts(iso, i) } }]);
   }
   return plain(app.run(`
-    routeDays = [0, 2, 4]; safetyPct = 20;
+    routeDays = [0, 2, 4];
     return computePlan(new Map(args.list), [{ id: "101" }]).rows[0];`, { list }));
 }
 
@@ -139,6 +139,24 @@ test("תכנון: צפי עד הביקור הבא, מקדם ביטחון ועי�
   assert.deepEqual([row.byDay[0].cover, row.byDay[2].cover, row.byDay[4].cover], [2, 2, 3]);
   assert.deepEqual([row.byDay[0].expected, row.byDay[4].expected], [2000, 3000]);
   assert.deepEqual([row.byDay[0].k, row.byDay[4].k], [5, 5]);
+});
+
+test("תכנון: מקדם ביטחון אישי - קטן במסוף יציב, גדול במסוף קופצני, ולא יותר מ-60%", () => {
+  assert.equal(planFor().safety, 0.1);
+  const jumpy = planFor([], 63, (_iso, i) => (Math.floor(i / 7) % 3 === 0 ? 1400 : 800)); // שבוע חזק כל 3 שבועות
+  assert.ok(jumpy.safety > 0.3 && jumpy.safety <= 0.6, `מקדם ${jumpy.safety}`);
+  assert.equal(planFor([], 63, (_iso, i) => (Math.floor(i / 7) % 3 === 0 ? 5000 : 200)).safety, 0.6);
+});
+
+test("תכנון: היעד מעוגל תמיד כלפי מעלה ל-5K", () => {
+  // חמישי-שבת: 3 ימים של 1,520 ועוד 10% = 5,016
+  assert.equal(planFor([], 63, () => 1520).byDay[4].k, 10);
+});
+
+test("תכנון: מסוף חדש לא יורד מהשיא של 4 השבועות האחרונים", () => {
+  const row = planFor([], 63, (iso) => (iso === "2026-12-03" ? 12000 : 1000)); // יום חמישי חריג
+  assert.equal(row.floored, true);
+  assert.equal(row.byDay[4].k, 15); // נמשכו 14,000 בחמישי-שבת
 });
 
 test("תכנון: ימי תקלה לא מורידים את הממוצע", () => {
@@ -185,7 +203,7 @@ test("כללים: כל שדה שהאתר שומר ב-settings/route מותר ב-
     while (/\{[^{}]*\}/.test(body)) body = body.replace(/\{[^{}]*\}/g, "0"); // רק השדות העליונים
     body.split(",").map((x) => x.split(":")[0].trim()).filter(Boolean).forEach((k) => saved.add(k));
   }
-  assert.ok(saved.has("days") && saved.has("safetyPct"), "לא נמצאו השמירות ב-app.js");
+  assert.ok(saved.has("days") && saved.has("planAuto"), "לא נמצאו השמירות ב-app.js");
   const block = read("firestore.rules").split("match /settings/route {")[1].split("match /")[0];
   const lists = [...block.matchAll(/hasOnly\(\[([^\]]*)\]\)/g)].map((m) => m[1].match(/\w+/g));
   assert.equal(lists.length, 2); // יצירה ועדכון

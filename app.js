@@ -1350,8 +1350,6 @@ function bindUserListeners(uid) {
     onbState.routeExists = snap.exists;
     maybeStartOnboarding();
     planAuto = data.planAuto && typeof data.planAuto === "object" ? data.planAuto : null;
-    const sp = Number(data.safetyPct);
-    safetyPct = Number.isFinite(sp) && sp >= 0 && sp <= 100 ? sp : SAFETY_PCT_DEFAULT;
     routeLoaded = true;
     planAutoTried = false;
     setTimeout(maybeAutoApplyPlan, 0);
@@ -3429,6 +3427,7 @@ async function openTerminalDetail(tid) {
   if (weekendShare >= 0.35) tips.push(`📅 ${Math.round(weekendShare * 100)}% מהמשיכות השבועיות הן בשישי ובשבת. חשוב שהטעינה בחמישי תספיק לכל סוף השבוע.`);
   if (strong && strong.a > 0) tips.push(`📊 היום החזק בשבוע: ${DAYS[strong.w]} (בממוצע ${ils(strong.a)}).`);
   if (pr && pr.periodPct && pr.periodPct.salaries >= 30) tips.push(`💰 בימי משכורות (8–12) המשיכות עולות ב-${pr.periodPct.salaries}% - האתר מוסיף את זה לבד, עד התקרה שנקבעה.`);
+  if (pr && pr.safety >= 0.5) tips.push(`〰️ הצריכה במסוף הזה קופצת הרבה מיום ליום (מקדם ביטחון ${Math.round(pr.safety * 100)}%), ולכן היעד שלו גבוה יחסית לממוצע.`);
   if (rAvg > 0 && rAvg < 1000 && !hasOwnVisitDays(t)) tips.push(`🗓️ שימוש נמוך (${ils(rAvg)} ביום). אפשר לשקול לבקר בו פחות - בתפריט ⋯ של המסוף ← "📅 ימי ביקור".`);
   if (tr && tr.daysLeft !== null && tr.daysLeft < coverDaysForNextVisit()) tips.push(`⚠️ לפי הקצב של השבועיים האחרונים, היתרה הנוכחית תספיק לכ-${tr.daysLeft.toFixed(1)} ימים - פחות מהזמן עד הביקור הבא.`);
 
@@ -3463,8 +3462,10 @@ document.getElementById("trendsOutput").addEventListener("keydown", (e) => {
 // כל מפיץ מעלה את הדוחות שלו ומקבל המלצה לפי הנתונים האישיים שלו. עובדים רואים את הטבלה בלבד.
 const PLAN_WINDOW_DAYS = 91; // התכנון לפי 13 השבועות האחרונים שיש עליהם נתונים
 // מקדם ביטחון לכל מסוף: כמה הצריכה בפועל עד הביקור הבא חרגה מהממוצע (אחוזון 90), בין 10% ל-60%
-const SAFETY_PCT_DEFAULT = 20; // מקדם ביטחון קבוע (%) לכל המסופים, אם המפיץ לא בחר אחר
-let safetyPct = SAFETY_PCT_DEFAULT;
+const SAFETY_QUANTILE = 0.9;
+const SAFETY_MIN = 0.10;
+const SAFETY_MAX = 0.60;
+const SAFETY_FALLBACK = 0.25; // כשיש פחות מ-6 ביקורים להשוואה
 const PLAN_MIN_DAYS = 21;     // מינימום ימים רגילים למסוף כדי לתת המלצה
 let historyCache = null;      // { uid, at, days: Map(date -> { tid: { tx, withdrawn } }) }
 let lastPlan = null;
@@ -3607,18 +3608,20 @@ function computePlan(days, terminals) {
       const e = spanExpected(r);
       if (e > 0) ratios.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0) / e);
     });
-    // מקדם ביטחון קבוע ואחיד לכל המסופים (נבחר בדוחות), מעל הצפי עד הביקור הבא
-    const safety = safetyPct / 100;
+    // מקדם ביטחון אישי: מכסה 9 מתוך 10 ביקורים קודמים של המסוף, בין 10% ל-60%
+    let safety = SAFETY_FALLBACK;
+    if (ratios.length >= 6) {
+      ratios.sort((a, b) => a - b);
+      const q = ratios[Math.min(ratios.length - 1, Math.ceil(SAFETY_QUANTILE * ratios.length) - 1)] - 1;
+      safety = Math.min(SAFETY_MAX, Math.max(SAFETY_MIN, q));
+    }
     const byDay = {};
     rd.forEach((r) => {
       const cover = nextRouteGap(r, rd);
       let expected = 0;
       for (let k = 0; k < cover; k++) expected += wAvg[(r + k) % 7];
-      // עיגול לחבילות של 5K: עולים לחבילה הבאה רק אם היעד עובר אותה ביותר מ-₪500 (5 שטרות)
-      byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety) - 500) / 5000) * 5) };
+      byDay[r] = { cover, expected, k: Math.max(5, Math.ceil((expected * (1 + safety)) / 5000) * 5) };
     });
-    // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך ממה שנמשך בפועל ב-4 השבועות האחרונים
-    // באותו מספר ימים (אחוזון 90), כי הממוצע עוד לא הדביק את הקצב החדש
     // תקרה לימי משכורות: השיא בפועל בביקור מאותו יום שנגע בימי 8-12 (בלי חגים), חצי שנה אחורה, + 10%
     const capFrom = localIsoDate(new Date(Date.parse(lastDate + "T12:00:00") - 181 * 864e5));
     rd.forEach((r) => {
@@ -3633,7 +3636,24 @@ function computePlan(days, terminals) {
       if (sal.length >= 3) byDay[r].capSal = Math.max(5, Math.ceil((Math.max(...sal) * 1.1) / 5000) * 5);
     });
     const ageDays = (Date.parse(lastDate) - Date.parse(first)) / 864e5;
-    const floored = false; // היעד = צפי + מקדם קבוע בלבד (בלי הרמה לשיא של החודש האחרון)
+    // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך מהשיא שנמשך בפועל ב-4 השבועות האחרונים
+    // בביקור מאותו יום, כי הממוצע עוד לא הדביק את הקצב החדש
+    let floored = false;
+    if (trend > 1 || ageDays < 120) {
+      rd.forEach((r) => {
+        const cover = byDay[r].cover;
+        const sums = [];
+        // רק רצפים שמתחילים ביום הקו עצמו, ובלי ימי משכורות/קצבאות/חגים - אחרת התוספת שלהם נספרת פעמיים
+        windowDates.filter((d) => d >= recentFrom && d >= first && weekdayOf(d) === r).forEach((d) => {
+          const span = Array.from({ length: cover }, (_, k) => localIsoDate(new Date(Date.parse(d + "T12:00:00") + k * 864e5)));
+          if (span[cover - 1] > lastDate || span.some((x) => !days.has(x) || isPlanSpecialDate(x))) return;
+          sums.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0));
+        });
+        if (sums.length < 2) return;
+        const k = Math.ceil(Math.max(...sums) / 5000) * 5;
+        if (k > byDay[r].k) { byDay[r].k = k; floored = true; }
+      });
+    }
     // משכורות/קצבאות של המסוף עצמו: בכל חודש (6 אחרונים) הממוצע בימים 8–12 / 26–29 מול הימים הרגילים של אותו חודש
     const sinceMsT = Date.parse(lastDate) - 179 * 864e5;
     const tm = {};
@@ -3767,9 +3787,6 @@ function renderPlanActions(plan) {
         ? `⚠️ ב-${ok.length - same} מסופים היעד שמוגדר שונה מההמלצה העדכנית. לחץ כדי לעדכן.`
         : "עדיין לא הוגדרו יעדים לפי יום. לחץ כדי לקבוע אותם לפי הנתונים.";
   }
-  document.querySelectorAll("[data-safety-pct]").forEach((b) => b.classList.toggle("active", Number(b.getAttribute("data-safety-pct")) === safetyPct));
-  const spIn = document.getElementById("safetyPctInput");
-  if (spIn && document.activeElement !== spIn) spIn.value = [10, 15, 20, 25, 30].includes(safetyPct) ? "" : String(safetyPct);
   const auto = document.getElementById("planAutoInput");
   auto.checked = Boolean(planAuto && planAuto.enabled);
   document.getElementById("planAutoNote").textContent = planAuto && planAuto.enabled && planAuto.at
@@ -3780,28 +3797,6 @@ function renderPlanActions(plan) {
 document.getElementById("applyPlanBtn").addEventListener("click", applyPlanTargets);
 document.getElementById("clearPlanBtn").addEventListener("click", clearPlanTargets);
 document.getElementById("clearAllTargetsBtn").addEventListener("click", clearAllTargets);
-async function setSafetyPct(v) {
-  if (!guardManage()) return;
-  const n = Math.round(Number(v));
-  if (!Number.isFinite(n) || n < 0 || n > 100) { alert("מקדם הביטחון צריך להיות בין 0 ל-100 אחוז"); return; }
-  if (n === safetyPct) return;
-  const prev = safetyPct;
-  safetyPct = n;
-  try {
-    await db.collection("distributors").doc(dataUid).collection("settings").doc("route").set({ safetyPct: n }, { merge: true });
-  } catch (err) {
-    safetyPct = prev;
-    alert(errorHe(err, "השמירה נכשלה"));
-    renderPlanActions(lastPlan);
-    return;
-  }
-  showToast(`מקדם הביטחון: ${n}% לכל המסופים`);
-  if (planAuto && planAuto.enabled) await maybeAutoApplyPlan(true); // מעדכן את היעדים מיד
-  loadPlan();
-}
-document.querySelectorAll("[data-safety-pct]").forEach((b) => b.addEventListener("click", () => setSafetyPct(b.getAttribute("data-safety-pct"))));
-document.getElementById("safetyPctInput").addEventListener("change", (e) => { if (e.target.value !== "") setSafetyPct(e.target.value); });
-
 document.getElementById("planAutoInput").addEventListener("change", async (e) => {
   if (!guardManage()) { e.target.checked = !e.target.checked; return; }
   const enable = e.target.checked;
@@ -3885,7 +3880,7 @@ async function syncPeriodPct(learned) {
 // ---------- עדכון אוטומטי של היעדים לפי יום ----------
 // העדכון העיקרי רץ כל לילה במנוע הסנכרון (CAS-ATM-Script/plan.py). כאן - גיבוי בכניסה לאתר, פעם בשבוע
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 8; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 9; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
