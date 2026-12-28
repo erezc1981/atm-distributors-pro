@@ -167,6 +167,44 @@ test("תכנון: בלי מספיק היסטוריה אין המלצה", () => {
   assert.equal(planFor([], 10).enough, false);
 });
 
+// ---------- ימי הטענה, תחזית ודוח היעדים ----------
+test("יום הטענה: המשיכות מושלמות לפי הסכום שסומן, ואם לא מסתדר - היום לא אמין", () => {
+  const day = (v) => plain(app.call("engineDay", v));
+  assert.deepEqual(day({ tx: 9, withdrawn: 1500 }), { tx: 9, withdrawn: 1500 });
+  assert.deepEqual(day({ tx: 9, withdrawn: 1500, loadedEst: 14200, marked: 15000 }), { tx: 9, withdrawn: 2300 });
+  for (const v of [{ loadedEst: 14200 }, { loadedEst: 14200, marked: 10000 }, { loadedEst: 5000, marked: 15000 }]) {
+    assert.equal(day({ tx: 9, withdrawn: 1500, ...v }).unreliable, true);
+  }
+});
+
+test("תחזית: צפוי להיגמר לפני הביקור הבא", () => {
+  // שישי 13.11.2026 בשעה 09:00, הביקור הבא ביום ראשון
+  const at = loadApp("2026-11-13");
+  const runOut = (t) => plain(at.run("routeDays = [0, 2, 4]; return runOutBeforeVisit(args.t);", { t: { avgByDay: Array(7).fill(1000), ...t } }));
+  assert.deepEqual(runOut({ balance: 1500 }), { iso: "2026-11-14", visitIso: "2026-11-15" });
+  assert.equal(runOut({ balance: 5000 }), null);
+  assert.equal(runOut({ balance: 0, avgByDay: undefined }), null);
+  const now = new Date(2026, 10, 13, 9).getTime();
+  assert.equal(runOut({ balance: 0, refilled: true, lastRefilledAt: now, syncedAt: now - 1000 }), null); // היתרה עוד לא התעדכנה
+  // ביום קו לפני הביקור אין אזהרה
+  assert.equal(loadApp("2026-11-15").run("routeDays = [0, 2, 4]; return runOutBeforeVisit(args.t);", { t: { balance: 0, avgByDay: Array(7).fill(1000) } }), null);
+});
+
+test("דוח היעדים: להעלות, להוריד, מתאים ומעט נתונים", () => {
+  const visits = (id, level, left, n = 6) => Array.from({ length: n }, (_, i) => ({ terminalId: id, at: i * 2 * 864e5, balanceBefore: left, amount: level - left }));
+  const res = plain(app.call("computeCoverage", [...visits("1", 20000, 500), ...visits("2", 20000, 15000), ...visits("3", 20000, 6000), ...visits("4", 20000, 6000, 3), ...visits("5", 5000, 4000)]));
+  assert.deepEqual(res.map((r) => r.verdict), ["up", "down", "ok", "few", "ok"]);
+  assert.equal(res[0].near, 5);
+  // סומן אחרי שהיתרה כבר התעדכנה - לא נספר
+  assert.equal(app.call("computeCoverage", [{ terminalId: "1", at: 0, balanceBefore: 0, amount: 20000 }, { terminalId: "1", at: 2 * 864e5, balanceBefore: 20000, amount: 15000 }])[0].skipped, 1);
+});
+
+test("יום העצמאות: רמז, מחוץ לממוצע, ולא יום מנוחה חרדי", () => {
+  assert.equal(app.call("holidayHintFor", "2027-05-12"), "יום העצמאות");
+  assert.equal(app.call("isPlanSpecialDate", "2027-05-12"), true);
+  assert.equal(app.run("return isRestDate(new Date(2027, 4, 12));"), false);
+});
+
 // ---------- קריאת דוחות ----------
 test("דוחות: קריאת ייצוא מכספונט עם תאריך ישראלי וסכומים עם פסיקים", () => {
   const table = app.call("csvToRows", '\uFEFFמסוף,שם,ת. ערך,עסקאות,סכום\n12345,"חנות, מרכז",05/11/2026,12,"4,300"\nסה"כ,,,12,"4,300"\n');

@@ -503,6 +503,11 @@ const HOLIDAY_CALENDAR = {
     "2028-09-29": "eve_holiday", "2028-09-30": "holiday",
     "2028-10-04": "eve_holiday", "2028-10-05": "holiday", "2028-10-11": "eve_holiday", "2028-10-12": "holiday"
   },
+  // יום הזיכרון ויום העצמאות: לא נכנסים לממוצע של יום רגיל, ומוצג רמז בלבד (אינם יום מנוחה במגזר החרדי)
+  national: {
+    "2026-04-21": "יום הזיכרון", "2026-04-22": "יום העצמאות", "2027-05-11": "יום הזיכרון", "2027-05-12": "יום העצמאות",
+    "2028-05-01": "יום הזיכרון", "2028-05-02": "יום העצמאות"
+  },
   yomKippur: ["2026-09-21", "2027-10-11", "2028-09-30"],
   arabEves: ["2026-03-19", "2026-05-26", "2027-03-09", "2027-05-15", "2028-02-25", "2028-05-04"], // ערב עיד אל-פיטר / עיד אל-אדחא
   ramadan: [["2026-02-18", "2026-03-19"], ["2027-02-08", "2027-03-08"], ["2028-01-28", "2028-02-24"]] // טווחי רמדאן
@@ -548,6 +553,7 @@ function manualExtraPct() {
 function holidayHintFor(iso) {
   const j = HOLIDAY_CALENDAR.jewish[iso];
   if (HOLIDAY_CALENDAR.yomKippur.includes(iso)) return "יום כיפור";
+  if (HOLIDAY_CALENDAR.national[iso]) return HOLIDAY_CALENDAR.national[iso];
   if (j === "eve_holiday") return "ערב חג";
   if (j === "holiday") return "חג";
   if (HOLIDAY_CALENDAR.arabEves.includes(iso)) return "ערב עיד";
@@ -769,6 +775,39 @@ document.addEventListener("click", (e) => {
 });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeSheets(); });
 
+// האם היתרה צפויה להיגמר לפני הביקור הבא. avgByDay (ממוצע לכל יום בשבוע) מחושב כל לילה במנוע הסנכרון.
+// מחזיר { iso, visitIso } או null. זו הערכה לפי הממוצע, בלי מקדם ביטחון
+function runOutBeforeVisit(t, now = new Date()) {
+  const avg = t && t.avgByDay;
+  if (!Array.isArray(avg) || avg.length !== 7 || !avg.every((v) => Number.isFinite(Number(v)))) return null;
+  // הוטען ועוד לא הגיעה מכספונט יתרה מעודכנת - אין על מה לחשב
+  const refilledAt = Number(t.lastRefilledAt) || 0;
+  if (refilledAt && (Number(t.syncedAt) || 0) < refilledAt + 60 * 60 * 1000) return null;
+  const visitDays = terminalDays(t);
+  if (!visitDays.length) return null;
+  const hour = now.getHours() + now.getMinutes() / 60;
+  if (visitDays.includes(now.getDay()) && !t.refilled && hour < 20) return null; // הביקור עוד היום
+  const dateAt = (k) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + k, 12);
+  let gap = 1;
+  while (gap < 7 && !visitDays.includes(dateAt(gap).getDay())) gap += 1;
+  let left = Number(t.balance) || 0;
+  for (let k = 0; k <= gap; k++) {
+    const d = dateAt(k);
+    const iso = localIsoDate(d);
+    const period = monthPeriodOfIso(iso);
+    const own = t.periodPct && typeof t.periodPct === "object" ? Number(t.periodPct[period]) : NaN;
+    const pct = period === "regular" ? 0 : Number.isFinite(own) ? own : Number(ADJUSTMENTS.monthPeriod[period]) || 0;
+    // היום: רק מה שנשאר מהיום (06:00-22:00). יום הביקור: רק הבוקר, עד שמגיעים
+    const part = k === 0 ? Math.min(1, Math.max(0, (22 - hour) / 16)) : k === gap ? 0.25 : 1;
+    left -= Number(avg[d.getDay()]) * (1 + pct / 100) * part;
+    if (left < 0) return { iso, visitIso: localIsoDate(dateAt(gap)) };
+  }
+  return null;
+}
+function runOutDayLabel(iso, now = new Date()) {
+  return iso === localIsoDate(now) ? "היום" : `ביום ${DAYS[new Date(iso + "T12:00:00").getDay()]}`;
+}
+
 function renderTerminalCard(t, index) {
   const id = String(t.id ?? "");
   const safeIdAttr = escapeHtml(id);
@@ -785,6 +824,7 @@ function renderTerminalCard(t, index) {
   const loadAmount = hasTarget && onRoute ? calcLoadAmountILS(rawBalance, targetK) : 0;
   const isAlert = rawBalance <= thresholdNum;
   const isDone = Boolean(t.refilled);
+  const runOut = runOutBeforeVisit(t);
   const sector = getTerminalSector(t);
   const sectorLabel = { arab: "מגזר ערבי", jewish: "מגזר יהודי", haredi: "מגזר חרדי", mixed: "יהודי + ערבי" }[sector] || "ללא מגזר";
   const sectorClass = "sector-" + sector;
@@ -852,6 +892,7 @@ function renderTerminalCard(t, index) {
             `<span>🧾 ${formatAmountILS(txMidnight)} עסקאות</span>`,
             noComm ? '<span class="m-bad">📡 אין תקשורת</span>' : "",
             isAlert ? '<span class="m-bad">💸 מתחת לסף</span>' : "",
+            runOut ? '<span class="m-warn">⏳ לא יספיק</span>' : "",
             techOpen ? '<span class="m-warn">🔧 טכנאי</span>' : "",
             paperNeeded ? '<span class="m-warn">🧻 נייר</span>' : "",
             batteryNeeded ? '<span class="m-warn">🔋 סוללה</span>' : "",
@@ -869,6 +910,7 @@ function renderTerminalCard(t, index) {
         ${batteryNeeded ? `<button type="button" class="chip chip-warn" title="לחץ לביטול" data-act="toggleBattery" data-id="${safeIdAttr}">🔋 סוללה להחלפה</button>` : ""}
         ${isHidden ? `<span class="chip chip-muted">מוסתר</span>` : ""}
         ${noComm && !isHidden ? `<span class="chip chip-offline" title="תקשורת אחרונה: ${hhmm(lastComm)}">📡 אין תקשורת מ-${hhmm(lastComm)}</span>` : ""}
+        ${runOut ? `<span class="chip chip-warn" title="הערכה לפי הממוצע של המסוף">⏳ צפוי להיגמר ${runOutDayLabel(runOut.iso)}, ${runOut.iso === runOut.visitIso ? "לפני שתגיע" : `לפני הביקור ${runOutDayLabel(runOut.visitIso)}`}</span>` : ""}
         ${noActivity && !isHidden ? `<span class="chip chip-warn">💤 אין פעילות היום</span>` : ""}
         ${techOpen ? `<button type="button" class="chip chip-tech" title="לחץ לסגירת הקריאה" data-act="toggleTechCall" data-id="${safeIdAttr}">🔧 קריאה לטכנאי פתוחה מ-${hhmm(techAt)}${t.techCallBy ? " · " + escapeHtml(t.techCallBy) : ""}</button>` : ""}
         ${!onRoute ? `<span class="chip chip-route-off">📅 לא בקו היום · ביקור הבא: ${DAYS[nextVisitDayFor(t)]}</span>` : hasOwnVisitDays(t) ? `<span class="chip chip-muted">📅 ביקור: ${terminalDays(t).map((d) => DAYS[d]).join(", ")}</span>` : ""}
@@ -973,6 +1015,15 @@ function updateStatsAndList(allTerminals) {
   } else {
     bannerEl.classList.add("hidden");
   }
+
+  // מסופים שעוד לא מתחת לסף, אבל לא צפויים להחזיק עד הביקור הבא
+  const runOuts = filtered.filter((t) => !alertTerminals.includes(t)).map((t) => ({ t, r: runOutBeforeVisit(t) })).filter((x) => x.r)
+    .sort((a, b) => a.r.iso.localeCompare(b.r.iso));
+  const runOutEl = document.getElementById("runOutBanner");
+  runOutEl.textContent = runOuts.length
+    ? `⏳ לא צפויים להספיק עד הביקור הבא (${runOuts.length}): ${runOuts.map((x) => `${String(x.t.name ?? x.t.id)} (${runOutDayLabel(x.r.iso)})`).join(", ")}`
+    : "";
+  runOutEl.classList.toggle("hidden", !runOuts.length);
 
   document.getElementById("statCount").textContent = String(filtered.length);
   document.getElementById("statBalance").textContent = `₪${formatAmountILS(totalBalance)}`;
@@ -3275,15 +3326,17 @@ async function loadTrends() {
   const baseFrom = back(119);    // 90 הימים שלפניהם
   const shortFrom = back(13);    // לצפי "יספיק לעוד" - שבועיים אחרונים
   const weekdayOf = (iso) => new Date(iso + "T12:00:00").getDay();
-  const cover = coverDaysForNextVisit();
   const val = (d, tid, f) => Number(((daysMap.get(d) || {})[tid] || {})[f] || 0);
   let anyCompare = false;
+  // היעד המומלץ: אותו חישוב כמו היעדים עצמם (צפי + מקדם ביטחון אישי), לא חישוב נפרד
+  const plan = computePlan(daysMap, currentTerminals);
+  const planRows = new Map((plan ? plan.rows : []).filter((r) => r.enough).map((r) => [String(r.t.id), r]));
 
   lastTrends = currentTerminals.map((t) => {
     const tid = String(t.id);
     const mine = dates.filter((d) => d >= baseFrom && (daysMap.get(d) || {})[tid]);
     const first = mine[0];
-    const span = first ? dates.filter((d) => d >= first && d >= baseFrom) : [];
+    const span = first ? dates.filter((d) => d >= first && d >= baseFrom && !((daysMap.get(d) || {})[tid] || {}).unreliable) : [];
     // יום תקלה: 0 משיכות ביום בשבוע שבו המסוף בדרך כלל עובד
     const byW = Array.from({ length: 7 }, () => []);
     span.forEach((d) => byW[weekdayOf(d)].push(val(d, tid, "withdrawn")));
@@ -3302,21 +3355,23 @@ async function loadTrends() {
     const outage = span.length - good.length;
     const balance = Number(t.balance || 0);
     const daysLeft = curW > 0 ? balance / curW : null;
-    const recK = curW > 0 ? Math.max(5, Math.ceil((curW * cover * 1.15) / 5000) * 5) : null;
-    return { t, curW, curTx, trend, txTrend, daysLeft, recK, outage, compare };
+    const visitDay = isOnRouteToday(t) ? Number(activeRules.refillDay) : nextVisitDayFor(t);
+    const pr = planRows.get(tid);
+    const rec = pr && pr.byDay[visitDay] ? { k: pr.byDay[visitDay].k, cover: pr.byDay[visitDay].cover, safety: pr.safety } : null;
+    return { t, curW, curTx, trend, txTrend, daysLeft, rec, visitDay, outage, compare };
   }).sort((a, b) => (a.daysLeft ?? 999) - (b.daysLeft ?? 999));
 
   const up = lastTrends.filter((x) => x.trend.key === "up").length;
   const down = lastTrends.filter((x) => x.trend.key === "down").length;
   const flat = lastTrends.filter((x) => x.trend.key === "flat").length;
   const rows = lastTrends.map((x) => {
-    const dk = dayTargetK(x.t, activeRules.refillDay);
+    const dk = dayTargetK(x.t, x.visitDay);
     const current = dk !== null ? `${dk}K` : hasConfiguredTargetK(x.t) ? `${Number(x.t.baseTargetK)}K` : "לא הוגדר";
     const left = x.daysLeft === null ? "אין משיכות" : x.daysLeft < 1 ? "⚠️ לא יספיק ליום שלם" : `יספיק לעוד ~${x.daysLeft.toFixed(1)} ימים`;
     return `<div class="trend-row trend-${x.trend.key}" data-tid="${escapeAttr(x.t.id)}" role="button" tabindex="0" aria-label="פירוט ${escapeAttr(x.t.name || x.t.id)}">
       <div class="trend-top"><b>${escapeHtml(x.t.name || x.t.id)} <span class="det-more">פירוט ›</span></b>${x.compare ? `<span class="trend-badge">${x.trend.label}</span>` : `<span class="trend-badge">חדש - אין עדיין השוואה</span>`}</div>
       <div class="trend-meta">משיכות ₪${formatAmountILS(Math.round(x.curW))} ליום · ${Math.round(x.curTx)} עסקאות ליום${x.compare && x.txTrend.pct !== null ? ` (${x.txTrend.label})` : ""} · ${left}${x.outage ? ` · ${x.outage} ימי תקלה לא נספרו` : ""}</div>
-      ${x.recK ? `<div class="trend-rec">🎯 יעד מומלץ לביקור הבא: <b>${x.recK}K</b> <span>(מוגדר: ${current} · מכסה ${cover} ימים + 15% ביטחון)</span></div>` : ""}
+      ${x.rec ? `<div class="trend-rec">🎯 יעד מומלץ ליום ${DAYS[x.visitDay]}: <b>${x.rec.k}K</b> <span>(מוגדר: ${current}${x.t.manualTarget ? " 🔒" : ""} · ל-${x.rec.cover} ${x.rec.cover === 1 ? "יום" : "ימים"} + מקדם ביטחון אישי ${Math.round(x.rec.safety * 100)}%)</span></div>` : ""}
     </div>`;
   }).join("");
   out.innerHTML = `
@@ -3414,7 +3469,7 @@ async function openTerminalDetail(tid) {
   if (change !== null && change <= -0.15) {
     tips.push(`📉 המשיכות ירדו ב-${Math.round(-change * 100)}% בחודש האחרון לעומת 3 החודשים שלפניו (בלי ימי תקלה). כדאי לבדוק אם השתנה משהו בעסק או בסביבה: שעות פתיחה, שיפוץ, כספומט מתחרה קרוב, או בעיה במסוף (נייר, כרטיסים שנדחים). היעד לא יורד לבד - אם הירידה נמשכת אפשר לשקול יעד נמוך יותר.`);
   } else if (change !== null && change >= 0.15) {
-    tips.push(`📈 המשיכות עלו ב-${Math.round(change * 100)}% בחודש האחרון. ${pr && (pr.trend > 1 || pr.floored) ? "היעד כבר הוגדל לפי הקצב החדש." : "כדאי לוודא שהיעד מספיק - בטבלת היעדים בדוחות."}`);
+    tips.push(`📈 המשיכות עלו ב-${Math.round(change * 100)}% בחודש האחרון. ${pr && (pr.trend > 1 || pr.floored) ? "היעד כבר הוגדל לפי הקצב החדש." : "כדאי לוודא שהיעד מספיק."}`);
   } else if (change !== null) {
     tips.push(Math.abs(change) < 0.05
       ? `● המשיכות יציבות (${pct(change)}) לעומת 3 החודשים הקודמים.`
@@ -3479,7 +3534,7 @@ function canImportHistory() {
 
 // חג, ערב חג, רמדאן וימי העיד - לא נכנסים לממוצע של יום רגיל
 function isHolidayish(iso) {
-  if (HOLIDAY_CALENDAR.jewish[iso]) return true;
+  if (HOLIDAY_CALENDAR.jewish[iso] || HOLIDAY_CALENDAR.national[iso]) return true;
   if (HOLIDAY_CALENDAR.ramadan.some(([a, b]) => iso >= a && iso <= b)) return true;
   return HOLIDAY_CALENDAR.arabEves.some((eve) => {
     const diff = (Date.parse(iso) - Date.parse(eve)) / 864e5;
@@ -3490,6 +3545,22 @@ function isHolidayish(iso) {
 function isPlanSpecialDate(iso) {
   if (monthPeriodOfIso(iso) !== "regular") return true;
   return isHolidayish(iso);
+}
+
+// המנוע מחשב משיכות מהירידה ביתרה בין סנכרונים. כשמטעינים, העלייה ביתרה מסתירה את המשיכות שהיו באותו זמן.
+// marked = הסכום שסומן באתר כהוטען: סומן 15,000 והיתרה עלתה רק ב-14,200 -> נמשכו עוד 800.
+// בלי סימון, או כשהסכומים לא מסתדרים - היום לא אמין ולא נכנס לחישוב. (העתק ב-plan.py: engine_day)
+const MARKED_MAX_HIDDEN = 0.3;
+function engineDay(v) {
+  const n = (x) => { const f = Number(x); return Number.isFinite(f) ? f : 0; };
+  const entry = { tx: n(v && v.tx), withdrawn: n(v && v.withdrawn) };
+  const loaded = n(v && v.loadedEst);
+  if (loaded <= 0) return entry;
+  const marked = n(v && v.marked);
+  const hidden = marked - loaded;
+  if (marked > 0 && hidden >= 0 && hidden <= marked * MARKED_MAX_HIDDEN) entry.withdrawn += hidden;
+  else entry.unreliable = true;
+  return entry;
 }
 
 async function loadHistoryDays(force) {
@@ -3511,10 +3582,7 @@ async function loadHistoryDays(force) {
     const row = days.get(date) || {};
     Object.entries(terms).forEach(([tid, v]) => {
       if (engine && fromFile.has(`${date}|${tid}`)) return; // הדוח שהועלה גובר על מה שהמנוע אסף
-      const entry = { tx: Number(v && v.tx) || 0, withdrawn: Number(v && v.withdrawn) || 0 };
-      // המנוע מחשב משיכות מהירידה ביתרה בין סנכרונים. ביום שהמסוף הוטען העלייה מסתירה את המשיכות,
-      // כך שהיום נראה כמעט בלי משיכות - יום כזה לא נכנס לחישוב היעדים
-      if (engine && Number(v && v.loadedEst) > 0) entry.unreliable = true;
+      const entry = engine ? engineDay(v) : { tx: Number(v && v.tx) || 0, withdrawn: Number(v && v.withdrawn) || 0 };
       if (!engine) fromFile.add(`${date}|${tid}`);
       row[tid] = entry;
     });
@@ -3880,7 +3948,7 @@ async function syncPeriodPct(learned) {
 // ---------- עדכון אוטומטי של היעדים לפי יום ----------
 // העדכון העיקרי רץ כל לילה במנוע הסנכרון (CAS-ATM-Script/plan.py). כאן - גיבוי בכניסה לאתר, פעם בשבוע
 const PLAN_AUTO_EVERY_MS = 7 * 864e5;
-const PLAN_CALC_VERSION = 9; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
+const PLAN_CALC_VERSION = 10; // כשהחישוב משתנה - מחשבים מחדש מיד בכניסה הבאה, בלי לחכות שבוע
 let planAuto = null;       // { enabled, at } מתוך settings/route
 let routeLoaded = false;
 let planAutoTried = false; // פעם אחת לכל כניסה
@@ -4287,6 +4355,77 @@ async function loadReport() {
     <table class="report-table"><tr><th>עובד</th><th>סה"כ</th></tr>${driverRows}</table>`;
 }
 
+// ---------- האם היעדים עובדים: כמה כסף נשאר במסוף כשהגיעו להטעין ----------
+const COVERAGE_DAYS = 56;       // 8 שבועות אחרונים
+const COVERAGE_MIN_VISITS = 4;  // פחות מזה - אין מסקנה
+// refills: רישומי הטענה (terminalId, amount, balanceBefore, at). בכל ביקור: היתרה שנשארה מול מה שהיה אחרי ההטענה הקודמת
+function computeCoverage(refills) {
+  const by = new Map();
+  refills.forEach((r) => {
+    const id = String(r.terminalId || "");
+    if (!id || !Number.isFinite(Number(r.at)) || !Number.isFinite(Number(r.balanceBefore)) || !Number.isFinite(Number(r.amount))) return;
+    if (!by.has(id)) by.set(id, []);
+    by.get(id).push({ at: Number(r.at), before: Number(r.balanceBefore), amount: Number(r.amount) });
+  });
+  const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  return [...by.entries()].map(([id, list]) => {
+    list.sort((a, b) => a.at - b.at);
+    const visits = [];
+    let skipped = 0;
+    for (let i = 1; i < list.length; i++) {
+      const level = list[i - 1].before + list[i - 1].amount;
+      const days = (list[i].at - list[i - 1].at) / 864e5;
+      // רישום כפול, הפסקה ארוכה, או יתרה שכבר כוללת את ההטענה החדשה (סומן אחרי הסנכרון) - לא מלמד כלום
+      if (level <= 0 || days < 0.5 || days > 14 || list[i].before >= level * 0.97) { skipped += 1; continue; }
+      visits.push({ level, left: list[i].before, pct: list[i].before / level, near: list[i].before <= Math.max(1000, level * 0.1) });
+    }
+    const n = visits.length;
+    const near = visits.filter((v) => v.near).length;
+    const leftAvg = n ? visits.reduce((s, v) => s + v.left, 0) / n : 0;
+    const leftPct = n ? median(visits.map((v) => v.pct)) : 0;
+    const level = n ? median(visits.map((v) => v.level)) : 0;
+    const verdict = n < COVERAGE_MIN_VISITS ? "few" : near / n >= 0.15 ? "up" : leftPct >= 0.6 && level > 7000 ? "down" : "ok";
+    return { id, n, near, leftAvg, leftPct, level, verdict, skipped };
+  });
+}
+
+async function loadCoverage() {
+  const out = document.getElementById("coverageOutput");
+  if (!dataUid) return;
+  out.textContent = "טוען...";
+  let refills;
+  try {
+    const snap = await db.collection("distributors").doc(dataUid).collection("refills")
+      .where("at", ">=", Date.now() - COVERAGE_DAYS * 864e5).orderBy("at").get();
+    refills = snap.docs.map((d) => d.data());
+  } catch (err) {
+    out.textContent = errorHe(err, "טעינת הדוח נכשלה");
+    return;
+  }
+  const names = new Map(currentTerminals.map((t) => [String(t.id), t.name || t.id]));
+  const order = { up: 0, down: 1, ok: 2, few: 3 };
+  const rows = computeCoverage(refills).filter((r) => names.has(r.id))
+    .sort((a, b) => order[a.verdict] - order[b.verdict] || a.leftPct - b.leftPct);
+  if (!rows.some((r) => r.n)) {
+    out.textContent = "עוד אין מספיק הטענות מסומנות. הדוח יתמלא אחרי שתסמן \"סמן הטענה\" בשני ביקורים ומעלה באותו מסוף.";
+    return;
+  }
+  const LABEL = { up: "🔴 כמעט נגמר - כדאי להעלות", down: "🟡 נשאר הרבה - אפשר להוריד", ok: "🟢 היעד מתאים", few: "⚪ עוד מעט נתונים" };
+  const count = (v) => rows.filter((r) => r.verdict === v).length;
+  const visits = rows.reduce((s, r) => s + r.n, 0);
+  const near = rows.reduce((s, r) => s + r.near, 0);
+  out.innerHTML = `
+    <div class="trend-summary"><span class="chip">🔴 ${count("up")} להעלות</span><span class="chip">🟡 ${count("down")} להוריד</span><span class="chip">🟢 ${count("ok")} מתאימים</span></div>
+    <p class="rep-hint">ב-${near} מתוך ${visits} ביקורים הכסף כמעט נגמר (נשארו עד ₪1,000 או עד 10%).</p>
+    ${rows.map((r) => `<div class="trend-row">
+      <div class="trend-top"><b>${escapeHtml(names.get(r.id))}</b><span class="trend-badge">${LABEL[r.verdict]}</span></div>
+      <div class="trend-meta">${r.n
+        ? `${r.n} ביקורים · נשאר בממוצע ₪${formatAmountILS(Math.round(r.leftAvg))} (${Math.round(r.leftPct * 100)}%) · כמעט נגמר: ${r.near}`
+        : "אין עדיין שני ביקורים להשוואה"}</div>
+    </div>`).join("")}
+    <p class="rep-hint">מבוסס על "סמן הטענה" והסכום שהוקלד. כדאי לסמן כשמגיעים למסוף, לפני שהיתרה החדשה מתעדכנת. הדוח לא משנה יעדים.</p>`;
+}
+
 document.getElementById("loadReportBtn").addEventListener("click", loadReport);
 document.getElementById("toggleReportsBtn").addEventListener("click", () => {
   const panel = document.getElementById("reportsPanel");
@@ -4298,6 +4437,7 @@ document.getElementById("toggleReportsBtn").addEventListener("click", () => {
   }
   if (!panel.classList.contains("hidden")) {
     loadReport();
+    loadCoverage();
     loadTrends();
     loadPlan();
   }
