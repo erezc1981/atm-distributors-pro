@@ -1934,6 +1934,17 @@ const PUSH_LIB = "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-
 const PUSH_DEFAULT_PREFS = { low: true, health: true, runout: true, morning: true, private: false };
 let pushPrefs = { ...PUSH_DEFAULT_PREFS };
 let pushBusy = false;
+let pushProblem = ""; // למה ההפעלה האחרונה לא הצליחה - מוצג במסך עצמו
+
+// הסבר ברור לכל סוג כישלון, עם הקוד הטכני בסוף (לבדיקה)
+function pushProblemText(err) {
+  const code = String((err && (err.code || err.message)) || "");
+  if (code === "push/dismissed") return "לא התקבל אישור להתראות. לחץ שוב על הכפתור, ובחלון שנפתח בחר \"אישור\". אם לא נפתח חלון: הגדרות הטלפון ← אפליקציות ← כרום (או ATM Pro) ← התראות ← הפעל.";
+  if (code === "permission-denied") return "Firebase חסם את השמירה. צריך להדביק את קובץ החוקים המעודכן ב-Firebase (Firestore ← Rules ← Publish) ולנסות שוב.";
+  if (code === "push/timeout") return "ההרשמה לא הסתיימה בזמן. בדוק שיש אינטרנט, סגור ופתח את האפליקציה ונסה שוב.";
+  if (code.includes("permission-blocked")) return "ההתראות חסומות בדפדפן. אפשר אותן בהגדרות האתר ונסה שוב.";
+  return `ההפעלה נכשלה. נסה שוב, ואם זה חוזר שלח צילום של המסך הזה. (${code.slice(0, 120) || "לא ידוע"})`;
+}
 
 function pushAllowed() {
   return Boolean(currentUser) && userRole === "owner" && dataUid === currentUser.uid && (PUSH_FOR_ALL || currentUser.uid === ADMIN_UID);
@@ -1984,8 +1995,12 @@ async function registerPushDevice(fresh) {
 
 async function enablePush() {
   const perm = await Notification.requestPermission();
-  if (perm !== "granted") return;
-  await registerPushDevice(false);
+  if (perm === "denied") return; // המסך מסביר איך לפתוח חסימה
+  if (perm !== "granted") throw Object.assign(new Error("dismissed"), { code: "push/dismissed" });
+  await Promise.race([
+    registerPushDevice(false),
+    new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("timeout"), { code: "push/timeout" })), 30000))
+  ]);
   // הסנכרון הבא שולח הודעת אישור למכשיר החדש
   lastSyncRequestMs = 0;
   requestLiveSync(true);
@@ -2029,10 +2044,12 @@ function renderPushPanel() {
       : on
         ? "✅ ההתראות פעילות במכשיר הזה."
         : "ההתראות מגיעות ישר לטלפון, גם כשהאפליקציה סגורה. בלי וואטסאפ ובלי מספר טלפון.";
+  if (pushProblem) status.textContent = `⚠️ ${pushProblem}`;
 }
 
 document.getElementById("togglePushBtn").addEventListener("click", () => {
   if (!pushAllowed()) return;
+  pushProblem = "";
   renderPushPanel();
   toggleSheet("pushPanel");
 });
@@ -2041,6 +2058,7 @@ document.getElementById("pushToggleBtn").addEventListener("click", async () => {
   const turnOff = Notification.permission === "granted" && Boolean(pushDeviceId());
   if (!turnOff && !guardWrite()) return;
   pushBusy = true;
+  pushProblem = "";
   renderPushPanel();
   try {
     if (turnOff) {
@@ -2052,7 +2070,7 @@ document.getElementById("pushToggleBtn").addEventListener("click", async () => {
     }
   } catch (err) {
     console.warn("push toggle:", err && (err.code || err.message));
-    alert(errorHe(err, "הפעולה נכשלה. נסה שוב."));
+    pushProblem = pushProblemText(err);
   } finally {
     pushBusy = false;
     renderPushPanel();
