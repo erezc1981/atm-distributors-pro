@@ -1920,8 +1920,157 @@ document.getElementById("registerBtn").addEventListener("click", async () => {
   }
 });
 
-document.getElementById("logoutBtn").addEventListener("click", () => {
+document.getElementById("logoutBtn").addEventListener("click", async () => {
+  // מי שייכנס אחר כך מהמכשיר הזה לא יקבל התראות של החשבון הקודם
+  await Promise.race([disablePush().catch(() => {}), new Promise((ok) => setTimeout(ok, 3000))]);
   auth.signOut();
+});
+
+// ---------- התראות לטלפון (Web Push דרך Firebase Cloud Messaging) ----------
+// נשלחות ממנוע הסנכרון (CAS-ATM-Script/push.py) רק למכשירים שהמפיץ הפעיל בהם. בתקופת הניסיון - בחשבון הראשי בלבד.
+// לפתיחה לכולם: true כאן, ו-PUSH_TO_DISTRIBUTORS=1 במאגר המנוע
+const PUSH_FOR_ALL = false;
+const PUSH_LIB = "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js";
+const PUSH_DEFAULT_PREFS = { low: true, health: true, runout: true, morning: true, private: false };
+let pushPrefs = { ...PUSH_DEFAULT_PREFS };
+let pushBusy = false;
+
+function pushAllowed() {
+  return Boolean(currentUser) && userRole === "owner" && dataUid === currentUser.uid && (PUSH_FOR_ALL || currentUser.uid === ADMIN_UID);
+}
+function pushSupported() {
+  return "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+}
+const pushKey = () => `atm_push_${currentUser.uid}`; // מזהה המכשיר הזה בחשבון הזה (כשההתראות פעילות)
+function pushDeviceId() {
+  try { return localStorage.getItem(pushKey()) || ""; } catch (e) { return ""; }
+}
+function setPushDeviceId(id) {
+  try { if (id) localStorage.setItem(pushKey(), id); else localStorage.removeItem(pushKey()); } catch (e) { /* ignore */ }
+}
+const pushDoc = (id) => db.collection("distributors").doc(currentUser.uid).collection("pushTokens").doc(id);
+
+// הספרייה נטענת רק למי שמפעיל התראות
+let pushLibPromise = null;
+function loadPushLib() {
+  if (!pushLibPromise) {
+    pushLibPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = PUSH_LIB;
+      s.onload = () => resolve(firebase.messaging());
+      s.onerror = () => { pushLibPromise = null; reject(new Error("טעינת ספריית ההתראות נכשלה")); };
+      document.head.appendChild(s);
+    });
+  }
+  return pushLibPromise;
+}
+async function pushTokenId(token) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+  return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 40);
+}
+async function registerPushDevice(fresh) {
+  const messaging = await loadPushLib();
+  if (fresh) await messaging.deleteToken().catch(() => {});
+  const serviceWorkerRegistration = await navigator.serviceWorker.ready;
+  const token = await messaging.getToken({ serviceWorkerRegistration });
+  if (!token) throw new Error("לא התקבל אישור להתראות מהדפדפן");
+  const id = await pushTokenId(token);
+  const label = /iphone|ipad/i.test(navigator.userAgent) ? "iPhone" : /android/i.test(navigator.userAgent) ? "Android" : "מחשב";
+  const old = pushDeviceId();
+  await pushDoc(id).set({ token, prefs: pushPrefs, label, updatedAt: Date.now() });
+  setPushDeviceId(id);
+  if (old && old !== id) await pushDoc(old).delete().catch(() => {});
+}
+
+async function enablePush() {
+  const perm = await Notification.requestPermission();
+  if (perm !== "granted") return;
+  await registerPushDevice(false);
+  // הסנכרון הבא שולח הודעת אישור למכשיר החדש
+  lastSyncRequestMs = 0;
+  requestLiveSync(true);
+}
+async function disablePush() {
+  if (!currentUser) return;
+  const id = pushDeviceId();
+  if (!id) return;
+  await pushDoc(id).delete();
+  setPushDeviceId("");
+  await loadPushLib().then((m) => m.deleteToken()).catch(() => {});
+}
+
+// בכניסה לאתר: הטוקן מתחלף מדי פעם - מעדכנים. אם המנוע מחק את המכשיר (כתובת שפגה) - נרשמים מחדש
+async function refreshPush() {
+  if (!pushAllowed() || !pushSupported() || !pushDeviceId() || Notification.permission !== "granted") return;
+  try {
+    const snap = await pushDoc(pushDeviceId()).get({ source: "server" });
+    if (snap.exists) pushPrefs = { ...PUSH_DEFAULT_PREFS, ...((snap.data() || {}).prefs || {}) };
+    await registerPushDevice(!snap.exists);
+  } catch (err) {
+    console.warn("push refresh:", err && (err.code || err.message));
+  }
+}
+
+function renderPushPanel() {
+  const status = document.getElementById("pushStatus");
+  const btn = document.getElementById("pushToggleBtn");
+  const ios = /iphone|ipad/i.test(navigator.userAgent);
+  const on = pushSupported() && Notification.permission === "granted" && Boolean(pushDeviceId());
+  document.getElementById("pushPrefs").classList.toggle("hidden", !on);
+  document.querySelectorAll("[data-push-pref]").forEach((el) => { el.checked = Boolean(pushPrefs[el.getAttribute("data-push-pref")]); });
+  btn.disabled = pushBusy || !pushSupported() || Notification.permission === "denied";
+  btn.textContent = pushBusy ? "רגע..." : on ? "🔕 הפסק התראות במכשיר הזה" : "🔔 הפעל התראות במכשיר הזה";
+  status.textContent = !pushSupported()
+    ? ios
+      ? "באייפון: לחץ על כפתור השיתוף ← \"הוסף למסך הבית\", פתח את האפליקציה מהמסך הראשי וחזור לכאן."
+      : "הדפדפן הזה לא תומך בהתראות. נסה בכרום."
+    : Notification.permission === "denied"
+      ? "ההתראות חסומות בדפדפן. לחץ על סמל המנעול ליד הכתובת ← הרשאות ← התראות ← אפשר, וטען את הדף מחדש."
+      : on
+        ? "✅ ההתראות פעילות במכשיר הזה."
+        : "ההתראות מגיעות ישר לטלפון, גם כשהאפליקציה סגורה. בלי וואטסאפ ובלי מספר טלפון.";
+}
+
+document.getElementById("togglePushBtn").addEventListener("click", () => {
+  if (!pushAllowed()) return;
+  renderPushPanel();
+  toggleSheet("pushPanel");
+});
+document.getElementById("pushToggleBtn").addEventListener("click", async () => {
+  if (pushBusy || !pushAllowed()) return;
+  const turnOff = Notification.permission === "granted" && Boolean(pushDeviceId());
+  if (!turnOff && !guardWrite()) return;
+  pushBusy = true;
+  renderPushPanel();
+  try {
+    if (turnOff) {
+      await disablePush();
+      showToast("ההתראות הופסקו במכשיר הזה");
+    } else {
+      await enablePush();
+      if (pushDeviceId()) showToast("✅ נרשם. הודעת אישור תגיע תוך כמה דקות.");
+    }
+  } catch (err) {
+    console.warn("push toggle:", err && (err.code || err.message));
+    alert(errorHe(err, "הפעולה נכשלה. נסה שוב."));
+  } finally {
+    pushBusy = false;
+    renderPushPanel();
+  }
+});
+document.getElementById("pushPrefs").addEventListener("change", async (e) => {
+  const key = e.target.getAttribute("data-push-pref");
+  const id = pushDeviceId();
+  if (!key || !id) return;
+  const before = pushPrefs;
+  pushPrefs = { ...pushPrefs, [key]: e.target.checked };
+  try {
+    await pushDoc(id).set({ prefs: pushPrefs, updatedAt: Date.now() }, { merge: true });
+  } catch (err) {
+    pushPrefs = before;
+    renderPushPanel();
+    alert(errorHe(err, "השמירה נכשלה"));
+  }
 });
 
 document.getElementById("toggleRouteBtn").addEventListener("click", () => {
@@ -2197,6 +2346,8 @@ async function startSession(user) {
 
   userRole = r.role;
   dataUid = r.dataUid;
+  document.getElementById("togglePushBtn").classList.toggle("hidden", !pushAllowed());
+  refreshPush();
   // שם שנרשם בהטענות ובקריאות לטכנאי: לעובד - השם שהמפיץ נתן לו בהזמנה; למפיץ - השם בחשבון Google, או החלק הראשון של האימייל
   const ownerName = String(user.displayName || "").trim() || String(user.email || "").split("@")[0] || "המפיץ";
   workerName = userRole === "driver" ? (r.name || user.email || "") : ownerName;

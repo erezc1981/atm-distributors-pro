@@ -242,6 +242,25 @@ service cloud.firestore {
       }
 
       // היסטוריית הטענות: נרשמת ע"י המפיץ או העובד, לא ניתנת לעריכה
+      // מכשירים שהמפיץ הפעיל בהם התראות. הטוקן נקרא רק ע"י המפיץ עצמו ומנוע הסנכרון
+      match /pushTokens/{id} {
+        allow read, delete: if isOwner(uid);
+        allow create, update: if isOwner(uid) && hasValidSub(uid)
+          && id.matches('^[a-f0-9]{40}$')
+          && request.resource.data.keys().hasOnly(['token', 'prefs', 'label', 'updatedAt'])
+          && request.resource.data.token is string
+          && request.resource.data.token.size() >= 20 && request.resource.data.token.size() <= 1000
+          && request.resource.data.label is string && request.resource.data.label.size() <= 40
+          && request.resource.data.updatedAt is int
+          && request.resource.data.prefs is map
+          && request.resource.data.prefs.keys().hasOnly(['low', 'health', 'runout', 'morning', 'private'])
+          && request.resource.data.prefs.get('low', true) is bool
+          && request.resource.data.prefs.get('health', true) is bool
+          && request.resource.data.prefs.get('runout', true) is bool
+          && request.resource.data.prefs.get('morning', true) is bool
+          && request.resource.data.prefs.get('private', false) is bool;
+      }
+
       match /refills/{rid} {
         allow read: if ownerOrActiveDriver(uid);
         allow create: if ownerOrDriver(uid)
@@ -335,7 +354,7 @@ service cloud.firestore {
 
       // alert_state, reminders ומסמכים אחרים - שרת בלבד
       match /settings/{other} {
-        allow read: if isOwner(uid) && !(other in ['alert_state', 'reminders']);
+        allow read: if isOwner(uid) && !(other in ['alert_state', 'reminders', 'push_state']);
         allow write: if false;
       }
     }
