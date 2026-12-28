@@ -233,6 +233,7 @@
       line-height: 1.35;
     }
     .alert-banner button { color: var(--text); padding: 3px 10px; font-size: 0.8rem; }
+    #pushPrefs.hidden { display: none !important; }
     #alertBanner, #runOutBanner { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
     #alertBanner.hidden, #runOutBanner.hidden { display: none !important; }
 
@@ -968,6 +969,7 @@
         <button id="toggleRouteBtn" type="button" class="menu-item owner-only">📅 <span>ימי קו לחלוקה</span></button>
         <button id="toggleCasBtn" type="button" class="menu-item owner-only">🏦 <span>חיבור לכספונט</span></button>
         <button id="toggleAlertsBtn" type="button" class="menu-item owner-only paid-only">🔔 <span>התראות וואטסאפ</span></button>
+        <button id="togglePushBtn" type="button" class="menu-item owner-only paid-only hidden">📲 <span>התראות לטלפון</span><span class="soon-badge">ניסיון</span></button>
         <button id="toggleDriversBtn" type="button" class="menu-item owner-only paid-only">👥 <span>עובדים</span></button>
         <button id="toggleOwnerPayBtn" type="button" class="menu-item owner-only desk-only">💰 <span>תשלומים לבעלי העסקים</span></button>
         <button id="toggleReferralBtn" type="button" class="menu-item owner-only">🎁 <span>חבר מביא חבר</span></button>
@@ -1306,6 +1308,22 @@
           </div>
           <div id="reportOutput" class="status-note">בחר חודש ולחץ "הצג".</div>
         </details>
+      </section>
+
+      <!-- התראות לטלפון -->
+      <section id="pushPanel" class="panel sheet hidden" role="dialog" aria-modal="true">
+        <div class="sheet-head"><strong>📲 התראות לטלפון</strong><button type="button" class="sheet-close" data-close-sheet aria-label="סגור">✕</button></div>
+        <p id="pushStatus" class="status-note" style="margin:8px 0;" aria-live="polite">בודק...</p>
+        <button id="pushToggleBtn" type="button" class="btn-primary" style="width:100%;" disabled>🔔 הפעל התראות במכשיר הזה</button>
+        <div id="pushPrefs" class="hidden" style="display:grid;gap:8px;margin:14px 0;">
+          <strong>מה לשלוח למכשיר הזה</strong>
+          <label class="day-chip"><input type="checkbox" data-push-pref="low" style="width:auto;" /> 💸 יתרה מתחת לסף</label>
+          <label class="day-chip"><input type="checkbox" data-push-pref="health" style="width:auto;" /> 📡 אין תקשורת / אין פעילות עד 12:00</label>
+          <label class="day-chip"><input type="checkbox" data-push-pref="runout" style="width:auto;" /> ⏳ לא יספיק עד הביקור הבא</label>
+          <label class="day-chip"><input type="checkbox" data-push-pref="morning" style="width:auto;" /> ☀️ סיכום בוקר ביום קו</label>
+          <label class="day-chip"><input type="checkbox" data-push-pref="private" style="width:auto;" /> 🔒 בלי שמות וסכומים במסך הנעול</label>
+        </div>
+        <p class="status-note">הבדיקה רצה בכל שעה עגולה בין 06:00 ל-23:00, ובכל פעם שנכנסים לאפליקציה. לכן התראה יכולה להגיע עד כשעה אחרי שהבעיה התחילה.</p>
       </section>
 
       <!-- התראות וואטסאפ -->

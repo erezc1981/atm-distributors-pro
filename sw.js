@@ -2,8 +2,8 @@
 // דפי האפליקציה: קודם רשת (כדי לקבל עדכונים), ובלי רשת - העותק השמור.
 // ספריות Firebase (כתובת עם גרסה קבועה): מהמטמון, ובפעם הראשונה מהרשת.
 // נתוני Firestore עצמם נשמרים ע"י Firebase (enablePersistence) ולא כאן.
-const CACHE = "atm-shell-v83";
-const SHELL = ["./", "./index.html", "./theme.js", "./manifest.json", "./terms.html", "./privacy.html", "./accessibility.html", "./app.js"];
+const CACHE = "atm-shell-v84";
+const SHELL = ["./", "./index.html", "./theme.js", "./manifest.json", "./terms.html", "./privacy.html", "./accessibility.html", "./app.js", "./icon-192.png", "./badge-96.png"];
 const FIREBASE_LIBS = [
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js",
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js",
@@ -61,4 +61,31 @@ self.addEventListener("fetch", (event) => {
     );
   }
   // כל השאר (Firestore, Auth וכו') - לא נוגעים, Firebase מטפל בזה
+});
+
+// ---------- התראות לטלפון (נשלחות ממנוע הסנכרון, push.py) ----------
+self.addEventListener("push", (event) => {
+  let data = {};
+  try {
+    const p = event.data ? event.data.json() : {};
+    data = p.data || p.notification || {};
+  } catch (e) { /* הודעה לא תקינה - מציגים טקסט כללי */ }
+  // הדפדפן מחייב להציג התראה על כל הודעה שמגיעה
+  event.waitUntil(self.registration.showNotification(String(data.title || "ATM Pro"), {
+    body: String(data.body || "יש עדכון חדש על המסופים."),
+    icon: "icon-192.png",
+    badge: "badge-96.png",
+    dir: "rtl",
+    lang: "he"
+  }));
+});
+
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((list) => {
+      const open = list.find((c) => c.url.startsWith(self.registration.scope));
+      return open ? open.focus() : self.clients.openWindow(self.registration.scope);
+    })
+  );
 });
