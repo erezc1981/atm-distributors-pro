@@ -1934,6 +1934,7 @@ const PUSH_LIB = "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-
 const PUSH_DEFAULT_PREFS = { low: true, health: true, runout: true, morning: true, private: false };
 let pushPrefs = { ...PUSH_DEFAULT_PREFS };
 let pushBusy = false;
+let pushTrace = "";   // מה החזיר הטלפון בניסיון האחרון (לצילום מסך)
 let pushProblem = ""; // למה ההפעלה האחרונה לא הצליחה - מוצג במסך עצמו
 
 // הסבר ברור לכל סוג כישלון, עם הקוד הטכני בסוף (לבדיקה)
@@ -1942,6 +1943,7 @@ function pushProblemText(err) {
   if (code === "push/dismissed") return "לא התקבל אישור להתראות. לחץ שוב על הכפתור, ובחלון שנפתח בחר \"אישור\". אם לא נפתח חלון: הגדרות הטלפון ← אפליקציות ← כרום (או ATM Pro) ← התראות ← הפעל.";
   if (code === "permission-denied") return "Firebase חסם את השמירה. צריך להדביק את קובץ החוקים המעודכן ב-Firebase (Firestore ← Rules ← Publish) ולנסות שוב.";
   if (code === "push/timeout") return "ההרשמה לא הסתיימה בזמן. בדוק שיש אינטרנט, סגור ופתח את האפליקציה ונסה שוב.";
+  if (code === "push/no-show") return "המכשיר נרשם, אבל הטלפון לא הציג את התראת הניסיון. שלח צילום של המסך הזה.";
   if (code === "push/denied" || code.includes("permission-blocked")) return pushBlockedText();
   return `ההפעלה נכשלה. נסה שוב, ואם זה חוזר שלח צילום של המסך הזה. (${code.slice(0, 120) || "לא ידוע"})`;
 }
@@ -1979,12 +1981,51 @@ async function pushTokenId(token) {
   const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
   return Array.from(new Uint8Array(buf), (b) => b.toString(16).padStart(2, "0")).join("").slice(0, 40);
 }
+const PUSH_VAPID = "BDOU99-h67HcA6JeFXHbSNMu7e2yNNu3RzoMj8TM4W88jITfq7ZmPvIM1Iv-4_l2LxQcYwhqby2xGpWwzjfAnG4"; // המפתח הציבורי הקבוע של FCM
+const pushError = (code) => Object.assign(new Error(code), { code });
+const b64url = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+// הרשמה לשירות ההתראות של גוגל בלי הספרייה. הספרייה מסרבת כש-Notification.permission אינו "granted",
+// ויש טלפונים שבהם הערך הזה נשאר "default" גם אחרי שההרשאה ניתנה והטלפון נרשם בהצלחה
+async function pushTokenDirect(sub) {
+  const post = async (url, body, headers) => {
+    const res = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json", "x-goog-api-key": firebaseConfig.apiKey, ...headers }, body: JSON.stringify(body) });
+    if (!res.ok) throw pushError(`push/google-${res.status}`);
+    return res.json();
+  };
+  const base = `projects/${firebaseConfig.projectId}`;
+  const fid = crypto.getRandomValues(new Uint8Array(17));
+  fid[0] = 0x70 | (fid[0] & 0x0f);
+  const inst = await post(`https://firebaseinstallations.googleapis.com/v1/${base}/installations`,
+    { fid: b64url(fid).slice(0, 22), authVersion: "FIS_v2", appId: firebaseConfig.appId, sdkVersion: "w:0.6.7" });
+  const reg = await post(`https://fcmregistrations.googleapis.com/v1/${base}/registrations`,
+    { web: { endpoint: sub.endpoint, auth: b64url(sub.getKey("auth")), p256dh: b64url(sub.getKey("p256dh")) } },
+    { "x-goog-firebase-installations-auth": `FIS ${inst.authToken.token}` });
+  return reg.token;
+}
+
 async function registerPushDevice(fresh) {
-  const messaging = await loadPushLib();
-  if (fresh) await messaging.deleteToken().catch(() => {});
-  const serviceWorkerRegistration = await navigator.serviceWorker.ready;
-  const token = await messaging.getToken({ serviceWorkerRegistration });
-  if (!token) throw new Error("לא התקבל אישור להתראות מהדפדפן");
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (fresh && sub) {
+    if (Notification.permission === "granted") await loadPushLib().then((m) => m.deleteToken()).catch(() => {});
+    await sub.unsubscribe().catch(() => {});
+    sub = null;
+  }
+  if (!sub) {
+    try {
+      const key = Uint8Array.from(atob(PUSH_VAPID.replace(/-/g, "+").replace(/_/g, "/") + "="), (c) => c.charCodeAt(0));
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    } catch (err) {
+      pushTrace += ` · הרשמה: ${err && err.name}`;
+      throw err && err.name === "NotAllowedError" ? pushError("push/denied") : err;
+    }
+  }
+  pushTrace += " · הרשמה: תקינה";
+  const token = Notification.permission === "granted"
+    ? await (await loadPushLib()).getToken({ serviceWorkerRegistration: reg })
+    : await pushTokenDirect(sub);
+  if (!token) throw pushError("push/no-token");
   const id = await pushTokenId(token);
   const label = /iphone|ipad/i.test(navigator.userAgent) ? "iPhone" : /android/i.test(navigator.userAgent) ? "Android" : "מחשב";
   const old = pushDeviceId();
@@ -1994,16 +2035,26 @@ async function registerPushDevice(fresh) {
 }
 
 async function enablePush() {
-  const timeout = (ms, code) => new Promise((_, no) => setTimeout(() => no(Object.assign(new Error(code), { code })), ms));
+  const timeout = (ms, code) => new Promise((_, no) => setTimeout(() => no(pushError(code)), ms));
+  const before = Notification.permission;
   // יש מכשירים שבהם חלון האישור לא נפתח והבקשה נשארת תלויה
-  const perm = await Promise.race([Notification.requestPermission(), timeout(45000, "push/dismissed")]);
-  if (perm === "denied") throw Object.assign(new Error("denied"), { code: "push/denied" });
-  if (perm !== "granted") throw Object.assign(new Error("dismissed"), { code: "push/dismissed" });
-  await Promise.race([
-    registerPushDevice(false),
-    timeout(30000, "push/timeout")
-  ]);
-  // הסנכרון הבא שולח הודעת אישור למכשיר החדש
+  const answer = await Promise.race([Notification.requestPermission(), timeout(45000, "push/dismissed")]);
+  pushTrace = `אישור: ${before}→${answer}→${Notification.permission}`;
+  // גם כשהתשובה אינה "granted" מנסים להירשם: ההרשמה עצמה היא הבדיקה האמיתית אם הטלפון מרשה
+  try {
+    await Promise.race([registerPushDevice(false), timeout(30000, "push/timeout")]);
+  } catch (err) {
+    throw answer === "default" && err && err.code === "push/denied" ? pushError("push/dismissed") : err;
+  }
+  // התראת ניסיון מיידית מהמכשיר עצמו; אחריה המנוע שולח הודעת אישור דרך גוגל
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    await reg.showNotification("🔔 התראת ניסיון", { body: "כך ייראו ההתראות. בקרוב תגיע גם הודעת אישור מהשרת.", icon: "icon-192.png", badge: "badge-96.png", dir: "rtl", lang: "he" });
+    pushTrace += " · הצגה: תקינה";
+  } catch (err) {
+    pushTrace += ` · הצגה: ${err && err.name}`;
+    pushProblem = pushProblemText(pushError("push/no-show"));
+  }
   lastSyncRequestMs = 0;
   requestLiveSync(true);
 }
@@ -2013,15 +2064,20 @@ async function disablePush() {
   if (!id) return;
   await pushDoc(id).delete();
   setPushDeviceId("");
-  await loadPushLib().then((m) => m.deleteToken()).catch(() => {});
+  const reg = await navigator.serviceWorker.ready;
+  const sub = await reg.pushManager.getSubscription();
+  if (sub) await sub.unsubscribe().catch(() => {});
+  if (Notification.permission === "granted") await loadPushLib().then((m) => m.deleteToken()).catch(() => {});
 }
 
 // בכניסה לאתר: הטוקן מתחלף מדי פעם - מעדכנים. אם המנוע מחק את המכשיר (כתובת שפגה) - נרשמים מחדש
 async function refreshPush() {
-  if (!pushAllowed() || !pushSupported() || !pushDeviceId() || Notification.permission !== "granted") return;
+  if (!pushAllowed() || !pushSupported() || !pushDeviceId() || Notification.permission === "denied") return;
   try {
     const snap = await pushDoc(pushDeviceId()).get({ source: "server" });
     if (snap.exists) pushPrefs = { ...PUSH_DEFAULT_PREFS, ...((snap.data() || {}).prefs || {}) };
+    const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription();
+    if (snap.exists && sub && Date.now() - Number(snap.data().updatedAt || 0) < 7 * 864e5) return; // מרעננים פעם בשבוע
     await registerPushDevice(!snap.exists);
   } catch (err) {
     console.warn("push refresh:", err && (err.code || err.message));
@@ -2032,7 +2088,7 @@ async function refreshPush() {
 function pushBlockedText() {
   if (!/android/i.test(navigator.userAgent)) return "ההתראות חסומות. אפשר אותן לאתר הזה בהגדרות הדפדפן או המכשיר, ופתח את האתר מחדש.";
   const steps = matchMedia("(display-mode: standalone)").matches
-    ? ["לחיצה ארוכה על הסמל של האפליקציה במסך הבית ← פרטי אפליקציה (ⓘ)", "התראות ← הפעל", "חזור לכאן ולחץ שוב על הכפתור"]
+    ? ["פתח את כרום הרגיל ← ⋮ ← הגדרות ← הגדרות אתרים ← כל האתרים ← erezc1981.github.io", "התראות ← אפשר", "סגור את האפליקציה, פתח אותה שוב ולחץ על הכפתור"]
     : ["הגדרות הטלפון ← אפליקציות ← כרום ← התראות ← הפעל", "בכרום: ⋮ ← הגדרות ← הגדרות אתרים ← התראות ← האתר הזה ← אפשר", "חזור לכאן ולחץ שוב על הכפתור"];
   return `ההתראות חסומות בטלפון, ולכן אי אפשר להפעיל אותן. כך פותחים:\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}`;
 }
@@ -2042,7 +2098,7 @@ function renderPushPanel() {
   const btn = document.getElementById("pushToggleBtn");
   const supported = pushSupported();
   const perm = supported ? Notification.permission : "none";
-  const on = perm === "granted" && Boolean(pushDeviceId());
+  const on = supported && perm !== "denied" && Boolean(pushDeviceId());
   document.getElementById("pushPrefs").classList.toggle("hidden", !on);
   document.querySelectorAll("[data-push-pref]").forEach((el) => { el.checked = Boolean(pushPrefs[el.getAttribute("data-push-pref")]); });
   btn.disabled = pushBusy; // לא מכבים במצבים אחרים: כל לחיצה חייבת לקבל תשובה
@@ -2059,7 +2115,7 @@ function renderPushPanel() {
       : on ? "✅ ההתראות פעילות במכשיר הזה."
         : "ההתראות מגיעות ישר לטלפון, גם כשהאפליקציה סגורה. בלי וואטסאפ ובלי מספר טלפון.";
   // פרטים טכניים קצרים לצילום מסך (בלי מזהים)
-  document.getElementById("pushDiag").textContent = `לבדיקה: הרשאה ${perm} · רשום ${on ? "כן" : "לא"} · ${matchMedia("(display-mode: standalone)").matches ? "אפליקציה" : "דפדפן"} · ${supported && navigator.serviceWorker.controller ? "SW פעיל" : "SW לא פעיל"}`;
+  document.getElementById("pushDiag").textContent = `לבדיקה: הרשאה ${perm} · רשום ${on ? "כן" : "לא"} · ${matchMedia("(display-mode: standalone)").matches ? "אפליקציה" : "דפדפן"} · ${supported && navigator.serviceWorker.controller ? "SW פעיל" : "SW לא פעיל"}${pushTrace ? ` · ${pushTrace}` : ""}`;
 }
 // חזרו מהגדרות הטלפון: מציגים את המצב החדש
 document.addEventListener("visibilitychange", () => {
@@ -2078,7 +2134,7 @@ document.getElementById("pushToggleBtn").addEventListener("click", async () => {
   if (pushBusy) return;
   if (!pushAllowed()) { showToast("החשבון עוד נטען. נסה שוב בעוד רגע."); return; }
   if (!pushSupported()) { renderPushPanel(); showToast("⚠️ המכשיר או הדפדפן הזה לא תומך בהתראות"); return; }
-  const turnOff = Notification.permission === "granted" && Boolean(pushDeviceId());
+  const turnOff = Notification.permission !== "denied" && Boolean(pushDeviceId());
   if (!turnOff && !guardWrite()) return;
   pushBusy = true;
   pushProblem = "";
@@ -2089,7 +2145,7 @@ document.getElementById("pushToggleBtn").addEventListener("click", async () => {
       showToast("ההתראות הופסקו במכשיר הזה");
     } else {
       await enablePush();
-      if (pushDeviceId()) showToast("✅ נרשם. הודעת אישור תגיע תוך כמה דקות.");
+      if (pushDeviceId() && !pushProblem) showToast("✅ נרשם. הודעת אישור תגיע תוך כמה דקות.");
     }
   } catch (err) {
     console.warn("push toggle:", err && (err.code || err.message));
