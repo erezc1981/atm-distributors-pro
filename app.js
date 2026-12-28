@@ -1942,7 +1942,7 @@ function pushProblemText(err) {
   if (code === "push/dismissed") return "לא התקבל אישור להתראות. לחץ שוב על הכפתור, ובחלון שנפתח בחר \"אישור\". אם לא נפתח חלון: הגדרות הטלפון ← אפליקציות ← כרום (או ATM Pro) ← התראות ← הפעל.";
   if (code === "permission-denied") return "Firebase חסם את השמירה. צריך להדביק את קובץ החוקים המעודכן ב-Firebase (Firestore ← Rules ← Publish) ולנסות שוב.";
   if (code === "push/timeout") return "ההרשמה לא הסתיימה בזמן. בדוק שיש אינטרנט, סגור ופתח את האפליקציה ונסה שוב.";
-  if (code.includes("permission-blocked")) return "ההתראות חסומות בדפדפן. אפשר אותן בהגדרות האתר ונסה שוב.";
+  if (code === "push/denied" || code.includes("permission-blocked")) return pushBlockedText();
   return `ההפעלה נכשלה. נסה שוב, ואם זה חוזר שלח צילום של המסך הזה. (${code.slice(0, 120) || "לא ידוע"})`;
 }
 
@@ -1994,12 +1994,14 @@ async function registerPushDevice(fresh) {
 }
 
 async function enablePush() {
-  const perm = await Notification.requestPermission();
-  if (perm === "denied") return; // המסך מסביר איך לפתוח חסימה
+  const timeout = (ms, code) => new Promise((_, no) => setTimeout(() => no(Object.assign(new Error(code), { code })), ms));
+  // יש מכשירים שבהם חלון האישור לא נפתח והבקשה נשארת תלויה
+  const perm = await Promise.race([Notification.requestPermission(), timeout(45000, "push/dismissed")]);
+  if (perm === "denied") throw Object.assign(new Error("denied"), { code: "push/denied" });
   if (perm !== "granted") throw Object.assign(new Error("dismissed"), { code: "push/dismissed" });
   await Promise.race([
     registerPushDevice(false),
-    new Promise((_, no) => setTimeout(() => no(Object.assign(new Error("timeout"), { code: "push/timeout" })), 30000))
+    timeout(30000, "push/timeout")
   ]);
   // הסנכרון הבא שולח הודעת אישור למכשיר החדש
   lastSyncRequestMs = 0;
@@ -2026,26 +2028,45 @@ async function refreshPush() {
   }
 }
 
+// ההתראות חסומות: איך פותחים, לפי הדרך שבה האתר פתוח (מותקן כאפליקציה / בתוך הדפדפן)
+function pushBlockedText() {
+  if (!/android/i.test(navigator.userAgent)) return "ההתראות חסומות. אפשר אותן לאתר הזה בהגדרות הדפדפן או המכשיר, ופתח את האתר מחדש.";
+  const steps = matchMedia("(display-mode: standalone)").matches
+    ? ["לחיצה ארוכה על הסמל של האפליקציה במסך הבית ← פרטי אפליקציה (ⓘ)", "התראות ← הפעל", "חזור לכאן ולחץ שוב על הכפתור"]
+    : ["הגדרות הטלפון ← אפליקציות ← כרום ← התראות ← הפעל", "בכרום: ⋮ ← הגדרות ← הגדרות אתרים ← התראות ← האתר הזה ← אפשר", "חזור לכאן ולחץ שוב על הכפתור"];
+  return `ההתראות חסומות בטלפון, ולכן אי אפשר להפעיל אותן. כך פותחים:\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}`;
+}
+
 function renderPushPanel() {
   const status = document.getElementById("pushStatus");
   const btn = document.getElementById("pushToggleBtn");
-  const ios = /iphone|ipad/i.test(navigator.userAgent);
-  const on = pushSupported() && Notification.permission === "granted" && Boolean(pushDeviceId());
+  const supported = pushSupported();
+  const perm = supported ? Notification.permission : "none";
+  const on = perm === "granted" && Boolean(pushDeviceId());
   document.getElementById("pushPrefs").classList.toggle("hidden", !on);
   document.querySelectorAll("[data-push-pref]").forEach((el) => { el.checked = Boolean(pushPrefs[el.getAttribute("data-push-pref")]); });
-  btn.disabled = pushBusy || !pushSupported() || Notification.permission === "denied";
+  btn.disabled = pushBusy; // לא מכבים במצבים אחרים: כל לחיצה חייבת לקבל תשובה
   btn.textContent = pushBusy ? "רגע..." : on ? "🔕 הפסק התראות במכשיר הזה" : "🔔 הפעל התראות במכשיר הזה";
-  status.textContent = !pushSupported()
-    ? ios
+  const problem = pushProblem || (!supported
+    ? /iphone|ipad/i.test(navigator.userAgent)
       ? "באייפון: לחץ על כפתור השיתוף ← \"הוסף למסך הבית\", פתח את האפליקציה מהמסך הראשי וחזור לכאן."
-      : "הדפדפן הזה לא תומך בהתראות. נסה בכרום."
-    : Notification.permission === "denied"
-      ? "ההתראות חסומות בדפדפן. לחץ על סמל המנעול ליד הכתובת ← הרשאות ← התראות ← אפשר, וטען את הדף מחדש."
-      : on
-        ? "✅ ההתראות פעילות במכשיר הזה."
+      : "הדפדפן הזה לא תומך בהתראות. פתח את האתר בכרום."
+    : perm === "denied" ? pushBlockedText() : "");
+  status.classList.toggle("push-bad", Boolean(problem) && !pushBusy);
+  status.textContent = pushBusy
+    ? "ממתין... אם נפתח חלון של הטלפון, בחר \"אישור\"."
+    : problem ? `⚠️ ${problem}`
+      : on ? "✅ ההתראות פעילות במכשיר הזה."
         : "ההתראות מגיעות ישר לטלפון, גם כשהאפליקציה סגורה. בלי וואטסאפ ובלי מספר טלפון.";
-  if (pushProblem) status.textContent = `⚠️ ${pushProblem}`;
+  // פרטים טכניים קצרים לצילום מסך (בלי מזהים)
+  document.getElementById("pushDiag").textContent = `לבדיקה: הרשאה ${perm} · רשום ${on ? "כן" : "לא"} · ${matchMedia("(display-mode: standalone)").matches ? "אפליקציה" : "דפדפן"} · ${supported && navigator.serviceWorker.controller ? "SW פעיל" : "SW לא פעיל"}`;
 }
+// חזרו מהגדרות הטלפון: מציגים את המצב החדש
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState !== "visible" || pushBusy || document.getElementById("pushPanel").classList.contains("hidden")) return;
+  pushProblem = "";
+  renderPushPanel();
+});
 
 document.getElementById("togglePushBtn").addEventListener("click", () => {
   if (!pushAllowed()) return;
@@ -2054,7 +2075,9 @@ document.getElementById("togglePushBtn").addEventListener("click", () => {
   toggleSheet("pushPanel");
 });
 document.getElementById("pushToggleBtn").addEventListener("click", async () => {
-  if (pushBusy || !pushAllowed()) return;
+  if (pushBusy) return;
+  if (!pushAllowed()) { showToast("החשבון עוד נטען. נסה שוב בעוד רגע."); return; }
+  if (!pushSupported()) { renderPushPanel(); showToast("⚠️ המכשיר או הדפדפן הזה לא תומך בהתראות"); return; }
   const turnOff = Notification.permission === "granted" && Boolean(pushDeviceId());
   if (!turnOff && !guardWrite()) return;
   pushBusy = true;
@@ -2071,6 +2094,7 @@ document.getElementById("pushToggleBtn").addEventListener("click", async () => {
   } catch (err) {
     console.warn("push toggle:", err && (err.code || err.message));
     pushProblem = pushProblemText(err);
+    showToast("⚠️ ההתראות לא הופעלו. ההסבר מופיע מעל הכפתור.");
   } finally {
     pushBusy = false;
     renderPushPanel();
