@@ -199,6 +199,16 @@ test("דוח היעדים: להעלות, להוריד, מתאים ומעט נת�
   assert.equal(app.call("computeCoverage", [{ terminalId: "1", at: 0, balanceBefore: 0, amount: 20000 }, { terminalId: "1", at: 2 * 864e5, balanceBefore: 20000, amount: 15000 }])[0].skipped, 1);
 });
 
+test("כיסוי יעדים: הטענה נוספת באותו ביקור נחשבת לביקור אחד", () => {
+  const H = 36e5;
+  const r = app.call("computeCoverage", [
+    { terminalId: "1", at: 0, balanceBefore: 2000, amount: 10000 }, { terminalId: "1", at: 3 * H, balanceBefore: 2000, amount: 5000 },
+    { terminalId: "1", at: 48 * H, balanceBefore: 3400, amount: 10000 }])[0];
+  assert.equal(r.n, 1);
+  assert.equal(r.level, 17000);
+  assert.equal(r.skipped, 0);
+});
+
 test("יום העצמאות: רמז, מחוץ לממוצע, ולא יום מנוחה חרדי", () => {
   assert.equal(app.call("holidayHintFor", "2027-05-12"), "יום העצמאות");
   assert.equal(app.call("isPlanSpecialDate", "2027-05-12"), true);
