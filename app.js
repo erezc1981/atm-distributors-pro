@@ -928,6 +928,7 @@ function renderTerminalCard(t, index) {
         <button type="button" class="more-btn" aria-label="פעולות נוספות" aria-expanded="${moreOpen}" data-act="toggleMore" data-id="${safeIdAttr}">⋯</button>
       </div>
       <div class="tc-more">
+        ${isDone ? `<button type="button" data-act="addRefill" data-id="${safeIdAttr}">➕ הטענה נוספת היום</button>` : ""}
         <button type="button" class="owner-only" data-act="openSectorPicker" data-id="${safeIdAttr}">🏷️ מגזר: ${sectorLabel}</button>
         <button type="button" class="owner-only" data-act="openVisitDaysPicker" data-id="${safeIdAttr}">📅 ימי ביקור: ${hasOwnVisitDays(t) ? terminalDays(t).map((d) => DAYS[d]).join(", ") : "כמו הקו"}</button>
         <button type="button" data-act="togglePaperRoll" data-id="${safeIdAttr}">🧻 ${paperNeeded ? "בטל סימון נייר" : "נגמר נייר"}</button>
@@ -1278,25 +1279,35 @@ window.openEditTargetModal = async function (terminalId) {
   }
 };
 
-window.toggleCompleted = async function (terminalId) {
+// עוד כסף למסוף שכבר סומן היום: רישום נפרד בהיסטוריה, בלי לגעת בראשון
+window.addRefill = (terminalId) => window.toggleCompleted(terminalId, true);
+
+// ההטענה הקודמת של היום באותו מסוף (כשמבטלים את האחרונה מבין כמה)
+async function earlierRefillToday(terminalId, exceptId) {
+  const snap = await db.collection("distributors").doc(dataUid).collection("refills")
+    .where("at", ">=", new Date().setHours(0, 0, 0, 0)).orderBy("at").get();
+  return snap.docs.filter((d) => d.id !== exceptId && String(d.data().terminalId) === String(terminalId)).pop() || null;
+}
+
+window.toggleCompleted = async function (terminalId, again = false) {
   if (!guardWrite()) return;
   const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
   if (!t) return;
 
-  const nextDone = !Boolean(t.refilled);
+  const nextDone = again === true || !Boolean(t.refilled);
   const distRef = db.collection("distributors").doc(dataUid);
   const termRef = distRef.collection("terminals").doc(String(terminalId));
   const batch = db.batch();
 
   if (nextDone) {
     // רישום הטענה בהיסטוריה - עם הסכום שהוטען בפועל (ברירת מחדל: הסכום המחושב)
-    const suggested = calcLoadAmountILS(t.balance, getEffectiveTargetK(t));
+    const suggested = again === true ? 0 : calcLoadAmountILS(t.balance, getEffectiveTargetK(t));
     // מקלידים באלפים: 15 = 15,000 ₪ (אפשר גם 7.5). מספר מ-1,000 ומעלה נשמר כשקלים, כמו פעם
-    const input = prompt(`כמה הוטען במסוף ${t.name || terminalId}? (באלפים: 15 = 15,000 ₪)`, suggested ? String(suggested / 1000) : "");
+    const input = prompt(`${again === true ? "כמה הוספת עכשיו, בלי ההטענה הקודמת," : "כמה הוטען"} במסוף ${t.name || terminalId}? (באלפים: 15 = 15,000 ₪)`, suggested ? String(suggested / 1000) : "");
     if (input === null) return;
     const typed = Number(String(input).replace(/[,₪kK\s]/g, ""));
     const amount = typed > 0 && typed < 1000 ? typed * 1000 : typed;
-    if (!Number.isFinite(amount) || amount < 0 || amount > 1000000) {
+    if (!Number.isFinite(amount) || amount < 0 || amount > 1000000 || (again === true && !amount)) {
       alert("יש להזין סכום תקין באלפים, למשל 15 עבור 15,000 ₪");
       return;
     }
@@ -1314,9 +1325,18 @@ window.toggleCompleted = async function (terminalId) {
     });
     batch.set(termRef, { refilled: true, lastRefilledAt: now, lastRefillId: refillRef.id }, { merge: true });
   } else {
-    if (!confirm(`לבטל את סימון ההטענה של ${t.name || terminalId}? גם הרישום בהיסטוריה יימחק.`)) return;
+    let prev = null;
+    if (t.lastRefillId) {
+      try { prev = await earlierRefillToday(terminalId, String(t.lastRefillId)); }
+      catch (err) { alert("הביטול לא בוצע: " + errorHe(err, err && err.message)); return; }
+    }
+    if (!confirm(prev
+      ? `לבטל רק את ההטענה האחרונה של ${t.name || terminalId}? ההטענה הקודמת מהיום (${formatAmountILS(prev.data().amount)} ₪) תישאר רשומה.`
+      : `לבטל את סימון ההטענה של ${t.name || terminalId}? גם הרישום בהיסטוריה יימחק.`)) return;
     if (t.lastRefillId) batch.delete(distRef.collection("refills").doc(String(t.lastRefillId)));
-    batch.set(termRef, { refilled: false, lastRefilledAt: null, lastRefillId: null }, { merge: true });
+    batch.set(termRef, prev
+      ? { refilled: true, lastRefilledAt: prev.data().at, lastRefillId: prev.id }
+      : { refilled: false, lastRefilledAt: null, lastRefillId: null }, { merge: true });
   }
 
   // בלי קליטה ה-commit ממתין לחיבור, אבל המסך מתעדכן מיד מהנתונים המקומיים
@@ -2843,49 +2863,71 @@ window.editLocation = function (id) {
   locDraft = { address: String(t.address || ""), lat: Number.isFinite(t.lat) ? t.lat : null, lng: Number.isFinite(t.lng) ? t.lng : null, accuracy: null };
   document.getElementById("locTerminalName").textContent = `${t.name || id} (מזהה ${id})`;
   document.getElementById("locAddressInput").value = locDraft.address;
+  resetLocBtn();
   renderLocCoords();
   showPlacePhoto(id, "locPhoto");
   openSheet("locationPanel");
 };
+const LOC_BTN_TEXT = "📡 שמור את המיקום המדויק שלי עכשיו";
+function resetLocBtn() {
+  const btn = document.getElementById("locHereBtn");
+  btn.disabled = false;
+  btn.textContent = LOC_BTN_TEXT;
+}
+// האיתור נשמר מיד ולמסוף שעליו לחצו, גם אם בינתיים סגרו את החלון או פתחו מסוף אחר
 document.getElementById("locHereBtn").addEventListener("click", () => {
+  if (!navTerminalId || !guardWrite()) return;
   if (!navigator.geolocation) { alert("הדפדפן לא תומך באיתור מיקום."); return; }
+  const id = navTerminalId;
+  const draft = locDraft;
   const btn = document.getElementById("locHereBtn");
   btn.disabled = true;
-  btn.textContent = "מאתר מיקום...";
-  navigator.geolocation.getCurrentPosition((pos) => {
-    locDraft.lat = Number(pos.coords.latitude.toFixed(6));
-    locDraft.lng = Number(pos.coords.longitude.toFixed(6));
-    locDraft.accuracy = pos.coords.accuracy;
+  btn.textContent = "מאתר ושומר...";
+  navigator.geolocation.getCurrentPosition(async (pos) => {
+    const lat = Number(pos.coords.latitude.toFixed(6));
+    const lng = Number(pos.coords.longitude.toFixed(6));
+    const data = { lat, lng, locationAt: Date.now() };
+    const typed = locDraft === draft ? document.getElementById("locAddressInput").value.trim().slice(0, 200) : "";
+    if (typed) data.address = typed;
+    const ok = await saveLocation(id, data);
+    if (ok) Object.assign(draft, { lat, lng, accuracy: pos.coords.accuracy });
+    if (locDraft !== draft) return; // נפתח מסוף אחר בינתיים
+    resetLocBtn();
     renderLocCoords();
-    btn.disabled = false;
-    btn.textContent = "📡 שמור את המיקום המדויק שלי עכשיו";
-    showToast("המיקום אותר - לחץ \"שמור מיקום\"");
   }, (err) => {
-    btn.disabled = false;
-    btn.textContent = "📡 שמור את המיקום המדויק שלי עכשיו";
-    alert(err && err.code === 1
+    if (locDraft === draft) resetLocBtn();
+    const t = currentTerminals.find((x) => x.id === id);
+    alert(`המיקום של ${(t && t.name) || id} לא נשמר. ` + (err && err.code === 1
       ? "אין הרשאת מיקום. אפשר אותה בהגדרות הדפדפן/הטלפון לאתר הזה ונסה שוב."
-      : "לא הצלחנו לאתר מיקום. נסה שוב במקום פתוח.");
+      : "לא הצלחנו לאתר מיקום. נסה שוב במקום פתוח."));
   }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 });
 });
-async function saveLocation(data) {
-  if (!dataUid || !navTerminalId) return;
+async function saveLocation(id, data) {
+  if (!id || !guardWrite()) return false;
+  const t = currentTerminals.find((x) => x.id === id);
+  const name = (t && t.name) || id;
+  const write = db.collection("distributors").doc(dataUid).collection("terminals").doc(id).update(data).then(() => "saved");
   try {
-    await db.collection("distributors").doc(dataUid).collection("terminals").doc(navTerminalId).update(data);
-    closeSheets();
-    showToast("המיקום נשמר ✓");
+    // בלי קליטה הכתיבה נשמרת בטלפון וממתינה לחיבור, ולכן לא מחכים לה בלי סוף
+    const res = await Promise.race([write, new Promise((ok) => setTimeout(() => ok("waiting"), 4000))]);
+    showToast(res === "saved" ? `המיקום של ${name} נשמר ✓` : `אין קליטה. המיקום של ${name} שמור בטלפון ויישלח כשתחזור הקליטה.`);
+    if (res === "waiting") write.catch((err) => alert(`שמירת המיקום של ${name} נכשלה: ` + errorHe(err, err && err.message)));
+    return true;
   } catch (err) {
-    alert("שמירת המיקום נכשלה: " + errorHe(err, err && err.message));
+    alert(`שמירת המיקום של ${name} נכשלה: ` + errorHe(err, err && err.message));
+    return false;
   }
 }
-document.getElementById("locSaveBtn").addEventListener("click", () => {
+document.getElementById("locSaveBtn").addEventListener("click", async () => {
   const address = document.getElementById("locAddressInput").value.trim().slice(0, 200);
-  if (!address && !Number.isFinite(locDraft.lat)) { alert("הזן כתובת או שמור מיקום מדויק."); return; }
-  saveLocation({ address: address || null, lat: Number.isFinite(locDraft.lat) ? locDraft.lat : null, lng: Number.isFinite(locDraft.lng) ? locDraft.lng : null, locationAt: Date.now() });
+  if (!address && !Number.isFinite(locDraft.lat)) { alert("הזן כתובת, או לחץ על 📡 כדי לשמור מיקום מדויק."); return; }
+  const draft = locDraft;
+  if (await saveLocation(navTerminalId, { address: address || null, locationAt: Date.now() }) && locDraft === draft) closeSheets();
 });
-document.getElementById("locClearBtn").addEventListener("click", () => {
+document.getElementById("locClearBtn").addEventListener("click", async () => {
   if (!confirm("למחוק את המיקום של המסוף?")) return;
-  saveLocation({ address: null, lat: null, lng: null, locationAt: Date.now() });
+  const draft = locDraft;
+  if (await saveLocation(navTerminalId, { address: null, lat: null, lng: null, locationAt: Date.now() }) && locDraft === draft) closeSheets();
 });
 
 // ---------- תמונה של מקום המסוף ----------
@@ -4617,15 +4659,21 @@ function computeCoverage(refills) {
     by.get(id).push({ at: Number(r.at), before: Number(r.balanceBefore), amount: Number(r.amount) });
   });
   const median = (a) => { const s = [...a].sort((x, y) => x - y); const m = Math.floor(s.length / 2); return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-  return [...by.entries()].map(([id, list]) => {
-    list.sort((a, b) => a.at - b.at);
+  return [...by.entries()].map(([id, all]) => {
+    // הטענה נוספת באותו ביקור (עד 12 שעות) = ביקור אחד: היתרה לפני הראשונה ועוד כל מה שהוטען
+    const list = [];
+    all.sort((a, b) => a.at - b.at).forEach((r) => {
+      const last = list[list.length - 1];
+      if (last && r.at - last.at < 0.5 * 864e5) last.amount += r.amount;
+      else list.push(r);
+    });
     const visits = [];
     let skipped = 0;
     for (let i = 1; i < list.length; i++) {
       const level = list[i - 1].before + list[i - 1].amount;
       const days = (list[i].at - list[i - 1].at) / 864e5;
-      // רישום כפול, הפסקה ארוכה, או יתרה שכבר כוללת את ההטענה החדשה (סומן אחרי הסנכרון) - לא מלמד כלום
-      if (level <= 0 || days < 0.5 || days > 14 || list[i].before >= level * 0.97) { skipped += 1; continue; }
+      // הפסקה ארוכה, או יתרה שכבר כוללת את ההטענה החדשה (סומן אחרי הסנכרון) - לא מלמד כלום
+      if (level <= 0 || days > 14 || list[i].before >= level * 0.97) { skipped += 1; continue; }
       visits.push({ level, left: list[i].before, pct: list[i].before / level, near: list[i].before <= Math.max(1000, level * 0.1) });
     }
     const n = visits.length;
@@ -4743,7 +4791,7 @@ auth.onAuthStateChanged((user) => {
 });
   
 // לחיצות בכרטיסי המסופים (במקום onclick בתוך ה-HTML - מאפשר מדיניות אבטחת תוכן קשיחה)
-const CARD_ACTIONS = ["openVisitDaysPicker", "openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","toggleBattery","clearTerminalNote","editTerminalNote","toggleCompleted","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
+const CARD_ACTIONS = ["openVisitDaysPicker", "openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","toggleBattery","clearTerminalNote","editTerminalNote","toggleCompleted","addRefill","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn || !CARD_ACTIONS.includes(btn.dataset.act)) return;
