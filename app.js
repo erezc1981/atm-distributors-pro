@@ -918,7 +918,7 @@ function renderTerminalCard(t, index) {
         ${lastComm > 0 && !noComm && !isHidden ? `<span class="chip chip-comm" title="תקשורת אחרונה לפי כספונט">📡 תקשורת ${commTimeLabel(lastComm)}</span>` : ""}
       </div>
       ${isFault && !techOpen ? `<div class="tc-fault"><span>⚠️ ${faultWhy}</span></div>` : ""}
-      ${noteText ? `<div class="tc-note-row"><button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button><button type="button" class="tc-note-x" title="מחק את כל ההערה" aria-label="מחק את ההערה" data-act="clearTerminalNote" data-id="${safeIdAttr}">✕</button></div>` : ""}
+      ${noteText ? `<div class="tc-note-row"><button type="button" class="tc-note" title="ערוך הערה" data-act="editTerminalNote" data-id="${safeIdAttr}">📝 ${safeNoteText}</button></div>` : ""}
       <div class="tc-actions">
         <div class="tc-fill ${fillClass}">
           <span class="tc-fill-main">${fillText}</span>
@@ -1162,19 +1162,6 @@ window.toggleBattery = async function (terminalId) {
 };
 
 // ✕ ליד ההערה: מוחק את כל ההערה בלחיצה אחת
-window.clearTerminalNote = async function (terminalId) {
-  if (!guardWrite()) return;
-  const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
-  if (!t || !String(t.notes ?? "").trim()) return;
-  if (!confirm(`למחוק את כל ההערה של ${t.name || terminalId}?`)) return;
-  try {
-    await db.collection("distributors").doc(dataUid).collection("terminals").doc(String(terminalId))
-      .set({ notes: "" }, { merge: true });
-  } catch (err) {
-    alert(errorHe(err, "המחיקה נכשלה"));
-  }
-};
-
 // הסתרת מסופים בוטלה: מסופים שהוסתרו בעבר חוזרים לרשימה (גם בהתראות שהשרת שולח)
 let unhideTried = false;
 function unhideLegacyTerminals() {
@@ -1229,19 +1216,36 @@ window.editTerminalThreshold = async function (terminalId) {
     .set({ threshold: Math.round(parsed) }, { merge: true });
 };
 
-window.editTerminalNote = async function (terminalId) {
+// ---------- הערה למסוף: עריכה ומחיקה בחלון אחד ----------
+let noteTerminalId = null;
+window.editTerminalNote = function (terminalId) {
   if (!guardWrite()) return;
   const t = currentTerminals.find((x) => String(x.id) === String(terminalId));
-  const initialNote = String(t?.notes ?? "");
-  const input = prompt(`הערות למסוף ${t?.name || terminalId} (${terminalId}):`, initialNote);
-  if (input === null) return;
-  await db
-    .collection("distributors")
-    .doc(dataUid)
-    .collection("terminals")
-    .doc(String(terminalId))
-    .set({ notes: input.trim() }, { merge: true });
+  if (!t) return;
+  noteTerminalId = String(terminalId);
+  const note = String(t.notes ?? "");
+  document.getElementById("noteTerminalName").textContent = `${t.name || terminalId} (מזהה ${terminalId})`;
+  document.getElementById("noteInput").value = note;
+  document.getElementById("noteDeleteBtn").classList.toggle("hidden", !note.trim());
+  openSheet("notePanel");
+  document.getElementById("noteInput").focus();
 };
+function saveNote(notes, doneText) {
+  if (!noteTerminalId || !guardWrite()) return;
+  // בלי קליטה הכתיבה ממתינה לחיבור, אבל המסך מתעדכן מיד - לכן לא מחכים לה
+  db.collection("distributors").doc(dataUid).collection("terminals").doc(noteTerminalId)
+    .set({ notes }, { merge: true })
+    .catch((err) => alert("ההערה לא נשמרה: " + errorHe(err, err && err.message)));
+  closeSheets();
+  showToast(doneText);
+}
+document.getElementById("noteSaveBtn").addEventListener("click", () => {
+  const notes = document.getElementById("noteInput").value.trim().replace(/\s*\n\s*/g, " · "); // שורה אחת, גם בדוח לוואטסאפ
+  saveNote(notes, notes ? "ההערה נשמרה ✓" : "ההערה נמחקה");
+});
+document.getElementById("noteDeleteBtn").addEventListener("click", () => {
+  if (confirm("למחוק את כל ההערה?")) saveNote("", "ההערה נמחקה");
+});
 
 window.openEditTargetModal = async function (terminalId) {
   if (!guardManage()) return;
@@ -4853,7 +4857,7 @@ auth.onAuthStateChanged((user) => {
 });
   
 // לחיצות בכרטיסי המסופים (במקום onclick בתוך ה-HTML - מאפשר מדיניות אבטחת תוכן קשיחה)
-const CARD_ACTIONS = ["openVisitDaysPicker", "openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","toggleBattery","clearTerminalNote","editTerminalNote","toggleCompleted","addRefill","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
+const CARD_ACTIONS = ["openVisitDaysPicker", "openSectorPicker", "toggleTechCall", "navTerminal", "editLocation", "toggleTerminalSector","togglePaperRoll","toggleBattery","editTerminalNote","toggleCompleted","addRefill","toggleMore","openEditTargetModal","editTerminalThreshold","moveTerminal"];
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-act]");
   if (!btn || !CARD_ACTIONS.includes(btn.dataset.act)) return;
