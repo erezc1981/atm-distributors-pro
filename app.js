@@ -1947,9 +1947,9 @@ document.getElementById("logoutBtn").addEventListener("click", async () => {
 });
 
 // ---------- התראות לטלפון (Web Push דרך Firebase Cloud Messaging) ----------
-// נשלחות ממנוע הסנכרון (CAS-ATM-Script/push.py) רק למכשירים שהמפיץ הפעיל בהם. בתקופת הניסיון - בחשבון הראשי בלבד.
-// לפתיחה לכולם: true כאן, ו-PUSH_TO_DISTRIBUTORS=1 במאגר המנוע
-const PUSH_FOR_ALL = false;
+// נשלחות ממנוע הסנכרון (CAS-ATM-Script/push.py) רק למכשירים שהמפיץ הפעיל בהם.
+// false (ו-PUSH_TO_DISTRIBUTORS=0 במאגר המנוע) מחזיר את האפשרות לחשבון הראשי בלבד
+const PUSH_FOR_ALL = true;
 const PUSH_LIB = "https://www.gstatic.com/firebasejs/10.12.2/firebase-messaging-compat.js";
 const PUSH_DEFAULT_PREFS = { low: true, health: true, runout: true, morning: true, private: false };
 let pushPrefs = { ...PUSH_DEFAULT_PREFS };
@@ -1961,6 +1961,7 @@ let pushProblem = ""; // למה ההפעלה האחרונה לא הצליחה - 
 function pushProblemText(err) {
   const code = String((err && (err.code || err.message)) || "");
   if (code === "push/dismissed") return "לא התקבל אישור להתראות. לחץ שוב על הכפתור, ובחלון שנפתח בחר \"אישור\". אם לא נפתח חלון: הגדרות הטלפון ← אפליקציות ← כרום (או ATM Pro) ← התראות ← הפעל.";
+  if (code === "permission-denied" && currentUser && currentUser.uid !== ADMIN_UID) return "השמירה נחסמה. שלח צילום של המסך הזה למנהל המערכת.";
   if (code === "permission-denied") return "Firebase חסם את השמירה. צריך להדביק את קובץ החוקים המעודכן ב-Firebase (Firestore ← Rules ← Publish) ולנסות שוב.";
   if (code === "push/timeout") return "ההרשמה לא הסתיימה בזמן. בדוק שיש אינטרנט, סגור ופתח את האפליקציה ונסה שוב.";
   if (code === "push/no-show") return "המכשיר נרשם, אבל הטלפון לא הציג את התראת הניסיון. שלח צילום של המסך הזה.";
@@ -2107,10 +2108,12 @@ async function refreshPush() {
 // ההתראות חסומות: איך פותחים, לפי הדרך שבה האתר פתוח (מותקן כאפליקציה / בתוך הדפדפן)
 function pushBlockedText() {
   if (!/android/i.test(navigator.userAgent)) return "ההתראות חסומות. אפשר אותן לאתר הזה בהגדרות הדפדפן או המכשיר, ופתח את האתר מחדש.";
+  if (/SamsungBrowser/i.test(navigator.userAgent)) return "ההתראות חסומות. לחץ על הסמל שליד כתובת האתר ← הרשאות ← התראות ← אפשר, ואז לחץ שוב על הכפתור.";
   const steps = matchMedia("(display-mode: standalone)").matches
     ? ["פתח את כרום הרגיל ← ⋮ ← הגדרות ← הגדרות אתרים ← כל האתרים ← erezc1981.github.io", "התראות ← אפשר", "סגור את האפליקציה, פתח אותה שוב ולחץ על הכפתור"]
     : ["הגדרות הטלפון ← אפליקציות ← כרום ← התראות ← הפעל", "בכרום: ⋮ ← הגדרות ← הגדרות אתרים ← התראות ← האתר הזה ← אפשר", "חזור לכאן ולחץ שוב על הכפתור"];
-  return `ההתראות חסומות בטלפון, ולכן אי אפשר להפעיל אותן. כך פותחים:\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}`;
+  // יש טלפונים שבהם כרום דוחה את הבקשה בלי לשאול, גם כשהכול פתוח. ההרשאות של דפדפן אחר נפרדות
+  return `ההתראות חסומות בטלפון, ולכן אי אפשר להפעיל אותן. כך פותחים:\n${steps.map((x, i) => `${i + 1}. ${x}`).join("\n")}\nעדיין חסום? פתח את האתר בדפדפן Samsung Internet (חינם ב-Play), התחבר והפעל שם. ההתראות יגיעו גם כשהוא סגור.`;
 }
 
 function renderPushPanel() {
@@ -2125,7 +2128,9 @@ function renderPushPanel() {
   btn.textContent = pushBusy ? "רגע..." : on ? "🔕 הפסק התראות במכשיר הזה" : "🔔 הפעל התראות במכשיר הזה";
   const problem = pushProblem || (!supported
     ? /iphone|ipad/i.test(navigator.userAgent)
-      ? "באייפון: לחץ על כפתור השיתוף ← \"הוסף למסך הבית\", פתח את האפליקציה מהמסך הראשי וחזור לכאן."
+      ? matchMedia("(display-mode: standalone)").matches || navigator.standalone
+        ? "כדי לקבל התראות באייפון צריך iOS 16.4 ומעלה. עדכן: הגדרות ← כללי ← עדכון תוכנה."
+        : "באייפון (iOS 16.4 ומעלה): פתח את האתר ב-Safari, לחץ על כפתור השיתוף ← \"הוסף למסך הבית\", פתח את האפליקציה מהמסך הראשי וחזור לכאן."
       : "הדפדפן הזה לא תומך בהתראות. פתח את האתר בכרום."
     : perm === "denied" ? pushBlockedText() : "");
   status.classList.toggle("push-bad", Boolean(problem) && !pushBusy);

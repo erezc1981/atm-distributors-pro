@@ -2,7 +2,7 @@
 // דפי האפליקציה: קודם רשת (כדי לקבל עדכונים), ובלי רשת - העותק השמור.
 // ספריות Firebase (כתובת עם גרסה קבועה): מהמטמון, ובפעם הראשונה מהרשת.
 // נתוני Firestore עצמם נשמרים ע"י Firebase (enablePersistence) ולא כאן.
-const CACHE = "atm-shell-v89";
+const CACHE = "atm-shell-v90";
 const SHELL = ["./", "./index.html", "./theme.js", "./manifest.json", "./terms.html", "./privacy.html", "./accessibility.html", "./app.js", "./icon-192.png", "./icon-512.png", "./badge-96.png"];
 const FIREBASE_LIBS = [
   "https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js",
