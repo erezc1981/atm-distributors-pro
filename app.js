@@ -2146,6 +2146,16 @@ function renderPushPanel() {
   // פרטים טכניים קצרים לצילום מסך (בלי מזהים)
   document.getElementById("pushDiag").textContent = `לבדיקה: הרשאה ${perm} · רשום ${on ? "כן" : "לא"} · ${matchMedia("(display-mode: standalone)").matches ? "אפליקציה" : "דפדפן"} · ${supported && navigator.serviceWorker.controller ? "SW פעיל" : "SW לא פעיל"}${pushTrace ? ` · ${pushTrace}` : ""}`;
 }
+// נכנסו לאפליקציה: ההתראות שממתינות בטלפון כבר לא עדכניות מול המסך - מנקים אותן, וגם המספר על הסמל נעלם
+async function clearShownNotifications() {
+  if (!currentUser || document.visibilityState !== "visible" || !("serviceWorker" in navigator)) return;
+  try {
+    const reg = await navigator.serviceWorker.getRegistration();
+    if (reg && reg.getNotifications) (await reg.getNotifications()).forEach((n) => n.close());
+  } catch (err) { /* ניקוי בלבד - לא מפריע לשאר האתר */ }
+}
+document.addEventListener("visibilitychange", clearShownNotifications);
+
 // חזרו מהגדרות הטלפון: מציגים את המצב החדש
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState !== "visible" || pushBusy || document.getElementById("pushPanel").classList.contains("hidden")) return;
@@ -4843,6 +4853,7 @@ auth.onAuthStateChanged((user) => {
   currentUser = user;
   if (user) {
     startSession(user);
+    clearShownNotifications();
   } else {
     if (unsubscribeTerminals) unsubscribeTerminals();
     if (unsubscribeCas) unsubscribeCas();
