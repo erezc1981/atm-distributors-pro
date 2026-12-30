@@ -2149,9 +2149,59 @@ document.addEventListener("visibilitychange", () => {
   renderPushPanel();
 });
 
+// ---------- שעות קבלת ההתראות: לכל החשבון (settings/push), המנוע בודק אותן לפני שליחה ----------
+const PUSH_HOURS_ALL = { fromHour: 6, toHour: 23 };
+let pushHours = { ...PUSH_HOURS_ALL };
+const pushHoursRef = () => db.collection("distributors").doc(currentUser.uid).collection("settings").doc("push");
+const validPushHours = (h) => Number.isInteger(h.fromHour) && Number.isInteger(h.toHour) && h.fromHour >= 6 && h.fromHour <= h.toHour && h.toHour <= 23;
+const hourLabel = (h) => `${String(h).padStart(2, "0")}:00`;
+const pushHoursText = (h) => `התראות יישלחו מ-${hourLabel(h.fromHour)} עד ${hourLabel(h.toHour)}. תקלה שקרתה מחוץ לשעות האלה תישלח בבדיקה הראשונה בתוכן, אם היא עדיין קיימת.`
+  + (h.fromHour >= 12 ? " סיכום הבוקר לא יישלח." : "") + " הבחירה חלה על כל המכשירים שלך, ולא על וואטסאפ.";
+function renderPushHours(note, locked = false) {
+  for (const [id, key] of [["pushFromHour", "fromHour"], ["pushToHour", "toHour"]]) {
+    const el = document.getElementById(id);
+    if (!el.options.length) for (let h = 6; h <= 23; h++) el.add(new Option(hourLabel(h), String(h)));
+    el.value = String(pushHours[key]);
+    el.disabled = locked; // לא ידוע מה שמור - לא נותנים לדרוס
+  }
+  document.getElementById("pushHoursNote").textContent = note || pushHoursText(pushHours);
+}
+async function loadPushHours() {
+  const uid = currentUser.uid;
+  pushHours = { ...PUSH_HOURS_ALL };
+  renderPushHours("טוען...", true);
+  try {
+    const snap = await pushHoursRef().get();
+    if (!currentUser || currentUser.uid !== uid) return;
+    const d = snap.exists ? snap.data() || {} : {};
+    if (validPushHours(d)) pushHours = { fromHour: d.fromHour, toHour: d.toHour };
+    renderPushHours();
+  } catch (err) {
+    renderPushHours("⚠️ השעות השמורות לא נטענו. בדוק את האינטרנט ופתח את המסך שוב.", true);
+  }
+}
+async function savePushHours() {
+  const next = { fromHour: Number(document.getElementById("pushFromHour").value), toHour: Number(document.getElementById("pushToHour").value) };
+  if (!guardWrite()) { renderPushHours(); return; }
+  if (!validPushHours(next)) { renderPushHours("⚠️ שעת הסיום צריכה להיות אחרי שעת ההתחלה. השעות לא השתנו."); return; }
+  const before = pushHours;
+  pushHours = next;
+  renderPushHours("שומר...");
+  try {
+    await pushHoursRef().set({ ...next, updatedAt: Date.now() });
+    if (pushHours === next) renderPushHours("✅ נשמר. " + pushHoursText(next));
+  } catch (err) {
+    if (pushHours === next) pushHours = before;
+    renderPushHours("⚠️ השעות לא נשמרו. " + (err && err.code === "permission-denied" ? pushProblemText(err) : errorHe(err, "נסה שוב.")));
+  }
+}
+document.getElementById("pushFromHour").addEventListener("change", savePushHours);
+document.getElementById("pushToHour").addEventListener("change", savePushHours);
+
 document.getElementById("togglePushBtn").addEventListener("click", () => {
   if (!pushAllowed()) return;
   pushProblem = "";
+  loadPushHours();
   renderPushPanel();
   toggleSheet("pushPanel");
 });
