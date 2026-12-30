@@ -1323,6 +1323,12 @@
           <label class="day-chip"><input type="checkbox" data-push-pref="runout" style="width:auto;" /> ⏳ לא יספיק עד הביקור הבא</label>
           <label class="day-chip"><input type="checkbox" data-push-pref="morning" style="width:auto;" /> ☀️ סיכום בוקר ביום קו</label>
           <label class="day-chip"><input type="checkbox" data-push-pref="private" style="width:auto;" /> 🔒 בלי שמות וסכומים במסך הנעול</label>
+          <strong style="margin-top:6px;">🕐 שעות קבלת התראות</strong>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <label for="pushFromHour">מ-</label><select id="pushFromHour" style="width:auto;"></select>
+            <label for="pushToHour">עד</label><select id="pushToHour" style="width:auto;"></select>
+          </div>
+          <p id="pushHoursNote" class="status-note" style="margin:0;" aria-live="polite"></p>
         </div>
         <p class="status-note">ההתראות נשלחות בבדיקה שרצה בכל שעה עגולה בין 06:00 ל-23:00, ולא כשנכנסים לאפליקציה. לכן התראה יכולה להגיע עד כשעה אחרי שהבעיה התחילה.</p>
         <p id="pushDiag" class="status-note" style="font-size:0.75rem;"></p>

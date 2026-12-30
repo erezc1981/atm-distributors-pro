@@ -310,6 +310,17 @@ service cloud.firestore {
           && request.resource.data.enabled is bool;
       }
 
+      // שעות קבלת ההתראות לטלפון (הבדיקה רצה בשעות עגולות, 06 עד 23)
+      match /settings/push {
+        allow write: if isOwner(uid)
+          && hasValidSub(uid)
+          && request.resource.data.keys().hasOnly(['fromHour', 'toHour', 'updatedAt'])
+          && request.resource.data.fromHour is int && request.resource.data.fromHour >= 6
+          && request.resource.data.toHour is int && request.resource.data.toHour <= 23
+          && request.resource.data.fromHour <= request.resource.data.toHour
+          && request.resource.data.updatedAt is int;
+      }
+
       // ימי קו + מצבי חישוב (חג/רמדאן וכו'). עדכון בודק רק את השדות שמשתנים,
       // כך שמסמך ישן עם שדות נוספים (activeDays) לא חוסם שמירה.
       match /settings/route {
