@@ -439,6 +439,7 @@
     .theme-btn { font-size: 1.05rem; padding: 6px 10px; }
     html[data-theme="dark"] .bottom-nav { background: rgba(19, 28, 46, 0.97); }
     /* הערה עם כפתור מחיקה */
+    #noteInput { width: 100%; box-sizing: border-box; resize: vertical; padding: 10px 12px; font: inherit; font-size: 1rem; color: var(--text); background: var(--soft2); border: 1px solid var(--border); border-radius: 10px; }
     .tc-note-row { display: flex; align-items: stretch; gap: 6px; margin-top: 8px; }
     .tc-note-row .tc-note { flex: 1; margin-top: 0; min-width: 0; }
     /* תצוגת רשימה: שורה קצרה לכל מסוף. מסוף שנפתח ב-⋯ (show-more) מוצג מלא, כמו בתצוגה פרטנית */
@@ -1218,7 +1219,7 @@
       <section id="notePanel" class="panel sheet hidden" role="dialog" aria-modal="true">
         <div class="sheet-head"><strong>📝 הערה למסוף</strong><button type="button" class="sheet-close" data-close-sheet aria-label="סגור בלי לשמור">✕</button></div>
         <div id="noteTerminalName" class="status-note" style="margin:6px 0;"></div>
-        <textarea id="noteInput" aria-label="הערה למסוף" rows="4" maxlength="500" style="width:100%;resize:vertical;" placeholder="מה צריך לזכור במסוף הזה?"></textarea>
+        <textarea id="noteInput" aria-label="הערה למסוף" rows="4" maxlength="500" placeholder="מה צריך לזכור במסוף הזה?"></textarea>
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
           <button id="noteSaveBtn" type="button" class="btn-primary">שמור</button>
           <button id="noteDeleteBtn" type="button" class="ghost-btn" style="color:var(--danger-text);">✕ מחק הערה</button>
