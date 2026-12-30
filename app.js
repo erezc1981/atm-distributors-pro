@@ -2199,7 +2199,7 @@ document.getElementById("pushFromHour").addEventListener("change", savePushHours
 document.getElementById("pushToHour").addEventListener("change", savePushHours);
 
 document.getElementById("togglePushBtn").addEventListener("click", () => {
-  if (!pushAllowed()) return;
+  if (!pushAllowed()) { showToast("החשבון עוד נטען. נסה שוב בעוד רגע. אם זה נמשך, סגור לשוניות אחרות של האתר ורענן."); return; }
   pushProblem = "";
   loadPushHours();
   renderPushPanel();
@@ -2447,6 +2447,10 @@ async function findInviteFor(user) {
   }
 }
 
+function cachedRole(user) {
+  try { return (JSON.parse(localStorage.getItem(`atm_role_${user.uid}`)) || {}).role || ""; } catch (e) { return ""; }
+}
+
 async function resolveRole(user) {
   const cacheKey = `atm_role_${user.uid}`;
   try {
@@ -2501,6 +2505,9 @@ async function startSession(user) {
   // התראות וואטסאפ אוטומטיות - רק בחשבון הראשי. אצל שאר המפיצים הוואטסאפ רק בלחיצה
   // (שליחת דוח החלוקה ורשימת ההערות מהטלפון שלהם), בלי מסך התראות
   document.getElementById("toggleAlertsBtn").classList.toggle("hidden", !WA_ALERTS_FOR_ALL && user.uid !== ADMIN_UID);
+
+  // מוצג מיד לפי הכניסה הקודמת במכשיר הזה, ולא רק אחרי שהחשבון נטען מהרשת
+  document.getElementById("togglePushBtn").classList.toggle("hidden", !(user.uid === ADMIN_UID || (PUSH_FOR_ALL && cachedRole(user) === "owner")));
 
   const r = await resolveRole(user);
   if (auth.currentUser !== user) return; // המשתמש התנתק בינתיים

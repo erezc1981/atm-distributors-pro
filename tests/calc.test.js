@@ -257,3 +257,39 @@ test("כללים: כל שדה שהאתר שומר ב-settings/route מותר ב-
   assert.equal(lists.length, 2); // יצירה ועדכון
   for (const list of lists) for (const key of saved) assert.ok(list.includes(key), `השדה ${key} חסר בכללים`);
 });
+
+// ---------- סמל האפליקציה ----------
+test("סמלים: כל קובץ במניפסט קיים, במידה הנכונה, ולא תמונה ריקה", () => {
+  const zlib = require("node:zlib");
+  const root = path.join(__dirname, "..");
+  const { icons } = JSON.parse(fs.readFileSync(path.join(root, "manifest.json"), "utf8"));
+  assert.ok(icons.length);
+  for (const icon of icons) {
+    const png = fs.readFileSync(path.join(root, icon.src));
+    assert.equal(`${png.readUInt32BE(16)}x${png.readUInt32BE(20)}`, icon.sizes, icon.src);
+    const parts = [];
+    for (let i = 8; i < png.length; i += 12 + png.readUInt32BE(i)) {
+      if (png.toString("latin1", i + 4, i + 8) === "IDAT") parts.push(png.subarray(i + 8, i + 8 + png.readUInt32BE(i)));
+    }
+    // פענוח השורות (מסנני PNG) וספירת הפיקסלים הצבועים: אטומים ולא לבנים
+    const raw = zlib.inflateSync(Buffer.concat(parts));
+    const size = png.readUInt32BE(16);
+    const bpp = png[25] === 6 ? 4 : 3; // RGBA או RGB
+    const stride = size * bpp;
+    assert.equal(raw.length, (stride + 1) * size, `${icon.src}: צריך להיות RGB או RGBA`);
+    let prev = Buffer.alloc(stride);
+    let painted = 0;
+    for (let y = 0; y < size; y++) {
+      const type = raw[y * (stride + 1)];
+      const row = Buffer.from(raw.subarray(y * (stride + 1) + 1, (y + 1) * (stride + 1)));
+      for (let x = 0; x < stride; x++) {
+        const l = x >= bpp ? row[x - bpp] : 0, u = prev[x], c = x >= bpp ? prev[x - bpp] : 0;
+        const p = l + u - c, pl = Math.abs(p - l), pu = Math.abs(p - u), pc = Math.abs(p - c);
+        row[x] += [0, l, u, (l + u) >> 1, pl <= pu && pl <= pc ? l : pu <= pc ? u : c][type];
+      }
+      for (let x = 0; x < stride; x += bpp) if (row[x] < 200 && (bpp === 3 || row[x + 3] > 200)) painted += 1;
+      prev = row;
+    }
+    assert.ok(painted / size ** 2 > 0.7, `${icon.src} נראה ריק`);
+  }
+});
