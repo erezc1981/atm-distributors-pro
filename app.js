@@ -3879,6 +3879,10 @@ const SAFETY_MIN = 0.10;
 const SAFETY_MAX = 0.60;
 const SAFETY_FALLBACK = 0.25; // כשיש פחות מ-6 ביקורים להשוואה
 const PLAN_MIN_DAYS = 21;     // מינימום ימים רגילים למסוף כדי לתת המלצה
+// מסוף חדש (הנתון הראשון לפני פחות מ-60 יום): מקבל המלצה כבר אחרי שבוע, במצב "לומד" -
+// מקדם ביטחון מקסימלי ולא פחות מהשיא שנמשך בפועל. ההמלצה מתעדכנת כל לילה עד שיש 21 ימים
+const PLAN_LEARN_DAYS = 7;
+const PLAN_NEW_TERMINAL_DAYS = 60;
 let historyCache = null;      // { uid, at, days: Map(date -> { tid: { tx, withdrawn } }) }
 let lastPlan = null;
 
@@ -3998,7 +4002,9 @@ function computePlan(days, terminals) {
       const w = weekdayOf(d);
       sums[w] += v; counts[w] += 1; allSum += v; allN += 1;
     });
-    if (allN < PLAN_MIN_DAYS) return { t, enough: false, n: allN };
+    const ageDays = (Date.parse(lastDate) - Date.parse(first)) / 864e5;
+    const learning = allN < PLAN_MIN_DAYS && ageDays < PLAN_NEW_TERMINAL_DAYS;
+    if (allN < (learning ? PLAN_LEARN_DAYS : PLAN_MIN_DAYS)) return { t, enough: false, n: allN, learning };
     const overall = allSum / allN;
     const baseAvg = sums.map((s, i) => (counts[i] >= 3 ? s / counts[i] : overall));
     // מסוף בעלייה: אם ב-4 השבועות האחרונים הממוצע גבוה ב-10% ומעלה מ-13 השבועות - הצפי עולה לרמה החדשה (רק כלפי מעלה)
@@ -4034,8 +4040,8 @@ function computePlan(days, terminals) {
       if (e > 0) ratios.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0) / e);
     });
     // מקדם ביטחון אישי: מכסה 9 מתוך 10 ביקורים קודמים של המסוף, בין 10% ל-60%
-    let safety = SAFETY_FALLBACK;
-    if (ratios.length >= 6) {
+    let safety = learning ? SAFETY_MAX : SAFETY_FALLBACK;
+    if (!learning && ratios.length >= 6) {
       ratios.sort((a, b) => a - b);
       const q = ratios[Math.min(ratios.length - 1, Math.ceil(SAFETY_QUANTILE * ratios.length) - 1)] - 1;
       safety = Math.min(SAFETY_MAX, Math.max(SAFETY_MIN, q));
@@ -4060,7 +4066,6 @@ function computePlan(days, terminals) {
       });
       if (sal.length >= 3) byDay[r].capSal = Math.max(5, Math.ceil((Math.max(...sal) * 1.1) / 5000) * 5);
     });
-    const ageDays = (Date.parse(lastDate) - Date.parse(first)) / 864e5;
     // מסוף חדש (פחות מ-120 יום) או בעלייה: היעד לא נמוך מהשיא שנמשך בפועל ב-4 השבועות האחרונים
     // בביקור מאותו יום, כי הממוצע עוד לא הדביק את הקצב החדש
     let floored = false;
@@ -4075,6 +4080,21 @@ function computePlan(days, terminals) {
           sums.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0));
         });
         if (sums.length < 2) return;
+        const k = Math.ceil(Math.max(...sums) / 5000) * 5;
+        if (k > byDay[r].k) { byDay[r].k = k; floored = true; }
+      });
+    }
+    // מסוף שלומד: אין עדיין 2 ביקורים מאותו יום, אז לא פחות מהשיא בכל רצף ימים באותו אורך מאז שהותקן
+    if (learning) {
+      rd.forEach((r) => {
+        const cover = byDay[r].cover;
+        const sums = [];
+        windowDates.filter((d) => d >= first).forEach((d) => {
+          const span = Array.from({ length: cover }, (_, k) => localIsoDate(new Date(Date.parse(d + "T12:00:00") + k * 864e5)));
+          if (span[cover - 1] > lastDate || span.some((x) => !days.has(x) || isPlanSpecialDate(x) || (days.get(x)[tid] || {}).unreliable)) return;
+          sums.push(span.reduce((s, x) => s + ((days.get(x)[tid] || {}).withdrawn || 0), 0));
+        });
+        if (!sums.length) return;
         const k = Math.ceil(Math.max(...sums) / 5000) * 5;
         if (k > byDay[r].k) { byDay[r].k = k; floored = true; }
       });
@@ -4098,7 +4118,7 @@ function computePlan(days, terminals) {
     const periodPct = pr.sal.length >= 2 && pr.alw.length >= 2
       ? { salaries: periodPctFromRatio(avg(pr.sal)), allowances: periodPctFromRatio(avg(pr.alw)) }
       : null;
-    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level, floored, isNew: ageDays < 120, periodPct, rd };
+    return { t, enough: true, n: allN, wAvg, overall: overall * trend, byDay, safety, samples: ratios.length, trend, level, floored, isNew: ageDays < 120, learning, periodPct, rd };
   });
 
   // מה שנלמד לכל הקו: משכורות, קצבאות, ימי השבוע
@@ -4155,7 +4175,7 @@ function renderPlan(plan) {
   const head = plan.rd.map((d, i) => `<th>${DAYS[d]}<br><span class="plan-sub">ל-${covers[i]} ${covers[i] === 1 ? "יום" : "ימים"}</span></th>`).join("");
   const body = plan.rows.map((r) => {
     const name = escapeHtml(r.t.name || r.t.id);
-    if (!r.enough) return `<tr><td>${name}</td><td colspan="${plan.rd.length + 1}" class="plan-sub">אין מספיק נתונים (${r.n} ימים)</td></tr>`;
+    if (!r.enough) return `<tr><td>${name}</td><td colspan="${plan.rd.length + 1}" class="plan-sub">${r.learning ? `🌱 מסוף חדש - לומד: ${r.n} מתוך ${PLAN_LEARN_DAYS} ימים עד ההמלצה הראשונה` : `אין מספיק נתונים (${r.n} ימים)`}</td></tr>`;
     const cells = plan.rd.map((d, i) => {
       if (!r.rd.includes(d)) return `<td class="plan-sub">—</td>`;
       const cur = dayTargetK(r.t, d);
@@ -4169,7 +4189,7 @@ function renderPlan(plan) {
       return `<td><b>${r.byDay[d].k}K</b>${note}${r.byDay[d].capSal ? `<br><span class="plan-sub">במשכורות עד ${r.byDay[d].capSal}K</span>` : ""}${ownCover}</td>`;
     }).join("");
     const base = r.t.baseTargetK !== null && r.t.baseTargetK !== undefined && r.t.baseTargetK !== "" ? `${Number(r.t.baseTargetK)}K` : "—";
-    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span></td>${cells}<td>${base}</td></tr>`;
+    return `<tr><td>${name}<br><span class="plan-sub">₪${formatAmountILS(Math.round(r.overall))} ביום רגיל · ${r.learning ? `🌱 לומד (${r.n} מתוך ${PLAN_MIN_DAYS} ימים) · ` : ""}ביטחון ${Math.round(r.safety * 100)}%${r.periodPct ? ` · משכורות +${r.periodPct.salaries}% · קצבאות +${r.periodPct.allowances}%` : ""}</span></td>${cells}<td>${base}</td></tr>`;
   }).join("");
   const foot = `<tr class="plan-total"><td>סה"כ לקו</td>${totals.map((v) => `<td>${v}K</td>`).join("")}<td></td></tr>`;
   const L = plan.learned;

@@ -164,7 +164,26 @@ test("תכנון: ימי תקלה לא מורידים את הממוצע", () => 
 });
 
 test("תכנון: בלי מספיק היסטוריה אין המלצה", () => {
-  assert.equal(planFor([], 10).enough, false);
+  // מסוף חדש עם פחות משבוע - עדיין לומד
+  const r = planFor([], 5);
+  assert.equal(r.enough, false);
+  assert.equal(r.learning, true);
+  // מסוף ותיק עם מעט ימים (למשל חסרים דוחות) - לא מקבל המלצה עד 21 ימים
+  const list = [["2026-06-01", { 101: { tx: 1, withdrawn: 1000 } }]];
+  for (let i = 0; i < 10; i++) list.push([new Date(Date.UTC(2026, 10, 2 + i)).toISOString().slice(0, 10), { 101: { tx: 5, withdrawn: 1000 } }]);
+  const old = plain(app.run(`routeDays = [0, 2, 4]; return computePlan(new Map(args.list), [{ id: "101" }]).rows[0];`, { list }));
+  assert.equal(old.enough, false);
+});
+
+test("תכנון: מסוף חדש מקבל המלצה אחרי שבוע, עם ביטחון מקסימלי ולא פחות מהשיא", () => {
+  const r = planFor([], 10, (iso, i) => (i === 3 ? 6000 : 1000));
+  assert.equal(r.enough, true);
+  assert.equal(r.learning, true);
+  assert.equal(r.safety, 0.6);
+  // רצף של יומיים שכולל את ה-6,000 = 7,000 -> לפחות 10K
+  assert.ok(r.rd.every((d) => r.byDay[d].k >= 10));
+  // אחרי 21 ימים - חישוב רגיל
+  assert.equal(planFor([], 30).learning, false);
 });
 
 // ---------- ימי הטענה, תחזית ודוח היעדים ----------
